@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mercurius\Messenger\Slack\Test\Unit;
+
+use Mercurius\Messenger\Button;
+use Mercurius\Messenger\Channel;
+use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\IncomingCallback;
+use Mercurius\Messenger\OutgoingMessage;
+use Mercurius\Messenger\ParseMode;
+use Mercurius\Messenger\SendErrorKind;
+use Mercurius\Messenger\Slack\SlackApi;
+use Mercurius\Messenger\Slack\SlackChannel;
+use Mercurius\Messenger\Slack\Test\Support\FakeSlackServer;
+use Mercurius\Messenger\Testing\ChannelContract;
+
+final class SlackChannelTest extends ChannelContract
+{
+    private FakeSlackServer $server;
+    private SlackChannel $slack;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->server = new FakeSlackServer();
+        $this->slack = new SlackChannel(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0);
+    }
+
+    protected function channel(): Channel
+    {
+        return $this->slack;
+    }
+
+    protected function chatId(): string
+    {
+        return 'slack:C1';
+    }
+
+    public function testMarkdownGoesAsMrkdwnIntoTheThread(): void
+    {
+        $result = $this->slack->send(new OutgoingMessage('slack:C1', '**итог** в [доке](https://x.io)', parseMode: ParseMode::Markdown, threadId: '5.0'));
+
+        self::assertTrue($result->success);
+        $sent = $this->server->params('chat.postMessage')[0];
+        self::assertSame('C1', $sent['channel']);
+        self::assertSame('*итог* в <https://x.io|доке>', $sent['text']);
+        self::assertSame('5.0', $sent['thread_ts']);
+        self::assertSame('Bearer ' . FakeSlackServer::BOT_TOKEN, $this->server->calls[0]['auth']);
+    }
+
+    public function testTheAgentsMarkdownIsAMarkdownBlock(): void
+    {
+        $this->slack->send(new OutgoingMessage('slack:C1', "| a | b |\n|---|---|\n| 1 | 2 |", parseMode: ParseMode::Markdown, buttons: [[new Button('Ок', 'x')]]));
+
+        $blocks = \json_encode($this->server->params('chat.postMessage')[0]['blocks'] ?? null, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+        self::assertStringStartsWith('[{"type":"markdown","text":"| a | b |\n|---|---|\n| 1 | 2 |"},{"type":"actions"', $blocks);
+    }
+
+    public function testARefusedMarkdownBlockIsSentAsMrkdwn(): void
+    {
+        $this->server->refuse('chat.postMessage', 'invalid_blocks');
+
+        $result = $this->slack->send(new OutgoingMessage('slack:C1', '**да**', parseMode: ParseMode::Markdown));
+
+        self::assertTrue($result->success);
+        $second = $this->server->params('chat.postMessage')[1];
+        self::assertSame('*да*', $second['text']);
+        self::assertArrayNotHasKey('blocks', $second);
+    }
+
+    public function testButtonsAreActionsUnderTheText(): void
+    {
+        $this->slack->send(new OutgoingMessage('slack:D1', 'Разрешить?', buttons: [[new Button('Да', 'ap:1:y'), new Button('Нет', 'ap:1:n')]]));
+
+        $blocks = \json_encode($this->server->params('chat.postMessage')[0]['blocks'] ?? null, \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+        self::assertSame(
+            '[{"type":"section","text":{"type":"mrkdwn","text":"Разрешить?"}},{"type":"actions","elements":['
+            . '{"type":"button","action_id":"b0_0","text":{"type":"plain_text","text":"Да","emoji":true},"value":"ap:1:y"},'
+            . '{"type":"button","action_id":"b0_1","text":{"type":"plain_text","text":"Нет","emoji":true},"value":"ap:1:n"}]}]',
+            $blocks,
+        );
+    }
+
+    public function testAPersonIsWrittenToInTheirPrivateChatAndItIsEditedThere(): void
+    {
+        $sent = $this->slack->send(new OutgoingMessage('slack:U7', 'привет'));
+        self::assertNotNull($sent->messageId);
+
+        $this->slack->edit('slack:U7', $sent->messageId, 'пока');
+
+        self::assertSame('U7', $this->server->params('chat.postMessage')[0]['channel']);
+        self::assertSame('D7', $this->server->params('chat.update')[0]['channel'], 'an edit needs the private chat Slack opened');
+    }
+
+    public function testAnEditWithoutButtonsTakesThemAway(): void
+    {
+        $this->slack->edit('slack:C1', '1.0', 'решено');
+
+        self::assertSame([], $this->server->params('chat.update')[0]['blocks']);
+    }
+
+    public function testARefusalIsAFailedResult(): void
+    {
+        $this->server->refuse('chat.postMessage', 'not_in_channel');
+
+        $result = $this->slack->send(new OutgoingMessage('slack:C9', 'x'));
+
+        self::assertFalse($result->success);
+        self::assertSame(SendErrorKind::Forbidden, $result->errorKind);
+        self::assertStringNotContainsString(FakeSlackServer::BOT_TOKEN, (string) $result->error);
+    }
+
+    public function testRateLimitIsWaitedOut(): void
+    {
+        $this->server->respond('chat.postMessage', 429, '', ['retry-after' => '1']);
+
+        $result = $this->slack->send(new OutgoingMessage('slack:C1', 'x'));
+
+        self::assertTrue($result->success);
+        self::assertCount(2, $this->server->params('chat.postMessage'));
+    }
+
+    public function testAFileGoesInThreeSteps(): void
+    {
+        $result = $this->slack->sendFile('slack:C1', 'report.md', 'abc', 'вот', '5.0');
+
+        self::assertTrue($result->success);
+        self::assertSame(['filename' => 'report.md', 'length' => '3'], $this->server->params('files.getUploadURLExternal')[0]);
+        self::assertSame('abc', $this->server->params('abc')[0]['raw']);
+        $complete = $this->server->params('files.completeUploadExternal')[0];
+        self::assertSame(['C1', '5.0', 'вот'], [$complete['channel_id'], $complete['thread_ts'], $complete['initial_comment']]);
+    }
+
+    public function testDownloadAsksOnlySlack(): void
+    {
+        self::assertSame('FILE-BYTES', $this->slack->download('slack:https://files.slack.com/files-pri/T1-F1/a.png', 100));
+        self::assertNull($this->slack->download('slack:https://evil.example/files-pri/a.png', 100), 'the token goes to Slack only');
+        self::assertNull($this->slack->download('telegram-file', 100));
+    }
+
+    public function testAnAnswerToAPressIsSeenByThePresserOnly(): void
+    {
+        $this->slack->remember(new IncomingCallback('slack', 'slack:8.5', 'slack:C1', 'U1', null, '7.0', 'x', 'u'));
+
+        $this->slack->answerCallback('slack:8.5', 'Только владелец', true);
+        $this->slack->answerCallback('slack:unknown', 'кому?');
+
+        self::assertSame([['channel' => 'C1', 'user' => 'U1', 'text' => 'Только владелец']], $this->server->params('chat.postEphemeral'));
+    }
+
+    public function testKindOfAChat(): void
+    {
+        self::assertSame(ChatKind::Private, $this->slack->kindOf('slack:D1'));
+        self::assertSame(ChatKind::Group, $this->slack->kindOf('slack:C1'));
+        self::assertNull($this->slack->kindOf('-100'));
+    }
+}

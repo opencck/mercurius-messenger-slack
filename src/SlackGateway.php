@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mercurius\Messenger\Slack;
+
+use Amp\Cancellation;
+use Closure;
+use Mercurius\Messenger\IncomingCallback;
+use Mercurius\Messenger\IncomingMessage;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+
+/**
+ * Slack as a whole: who the bot is (auth.test), the names of people (users.info, kept an hour), Socket Mode and the
+ * channel. A message goes to `$messages`, a press — to the channel's memory (an answer with text is shown to the
+ * presser) and to `$presses`.
+ *
+ * spec: brief/channels.md#slack
+ */
+final class SlackGateway
+{
+    private const NAME_TTL = 3600;
+
+    public readonly SlackChannel $channel;
+    public readonly EventParser $parser;
+    private ?SlackSocket $socket = null;
+    /** @var array<string, array{?string, float}> user => [name, when] */
+    private array $names = [];
+
+    public function __construct(
+        private readonly SlackApi $api,
+        #[\SensitiveParameter] private readonly string $appToken,
+        private readonly LoggerInterface $logger = new NullLogger(),
+        ?SlackChannel $channel = null,
+    ) {
+        $this->channel = $channel ?? new SlackChannel($api, $logger);
+        $this->parser = new EventParser($this->nameOf(...));
+    }
+
+    /**
+     * Who the bot is; false — the bot token does not work.
+     */
+    public function identify(): bool
+    {
+        try {
+            $me = $this->api->call('auth.test');
+        } catch (SlackException $e) {
+            $this->logger->error('Slack bot token does not work', ['error' => $e->error]);
+            return false;
+        }
+        $this->parser->identify(Json::str($me, 'user_id'), Json::str($me, 'bot_id'), Json::str($me, 'team_id'));
+        return true;
+    }
+
+    /**
+     * Reads Socket Mode until cancelled.
+     *
+     * @param Closure(IncomingMessage): mixed $messages
+     * @param Closure(IncomingCallback): mixed $presses
+     * @param (Closure(string): SocketLink)|null $connect
+     */
+    public function run(Closure $messages, Closure $presses, Cancellation $cancellation, ?Closure $connect = null): void
+    {
+        $this->socket = new SlackSocket($this->api, $this->appToken, function (array $envelope) use ($messages, $presses): void {
+            $incoming = $this->parser->parse($envelope);
+            if ($incoming instanceof IncomingCallback) {
+                $this->channel->remember($incoming);
+                $presses($incoming);
+            } elseif ($incoming instanceof IncomingMessage) {
+                $messages($incoming);
+            }
+        }, $this->logger, $connect);
+        $this->socket->run($cancellation);
+    }
+
+    public function connected(): bool
+    {
+        return $this->socket?->connected() ?? false;
+    }
+
+    /** The name a person shows in the workspace; null — unknown. */
+    public function nameOf(string $user): ?string
+    {
+        $now = \microtime(true);
+        $known = $this->names[$user] ?? null;
+        if ($known !== null && $known[1] > $now - (float) self::NAME_TTL) {
+            return $known[0];
+        }
+        $name = null;
+        try {
+            $answer = $this->api->call('users.info', ['user' => $user], form: true);
+            $info = Json::map($answer['user'] ?? null);
+            $profile = Json::map($info['profile'] ?? null);
+            foreach ([Json::str($profile, 'display_name'), Json::str($info, 'real_name'), Json::str($info, 'name')] as $candidate) {
+                if (\trim($candidate) !== '') {
+                    $name = \trim($candidate);
+                    break;
+                }
+            }
+        } catch (SlackException $e) {
+            $this->logger->info('The name of a Slack user is unknown', ['error' => $e->error]);
+        }
+        if (\count($this->names) > 5000) {
+            $this->names = [];
+        }
+        $this->names[$user] = [$name, $now];
+        return $name;
+    }
+}

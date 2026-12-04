@@ -1,0 +1,414 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Mercurius\Messenger\Slack;
+
+use Mercurius\Messenger\Button;
+use Mercurius\Messenger\Capabilities;
+use Mercurius\Messenger\Channel;
+use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\ChatKinds;
+use Mercurius\Messenger\Formatting;
+use Mercurius\Messenger\IncomingCallback;
+use Mercurius\Messenger\MediaKind;
+use Mercurius\Messenger\OutgoingMessage;
+use Mercurius\Messenger\ParseMode;
+use Mercurius\Messenger\SendErrorKind;
+use Mercurius\Messenger\SendResult;
+use Mercurius\Messenger\TextSplitter;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+
+use function Amp\delay;
+
+/**
+ * Slack as a channel: chats are `slack:<channel>` (a person's id opens the private chat with them), a message id is its
+ * `ts`, a thread is the `ts` of its root. Markdown of the agent becomes mrkdwn; a text over 4000 characters goes in
+ * parts; buttons are Block Kit `actions` under the text. One message a second per chat, as Slack asks.
+ *
+ * spec: brief/channels.md#slack-разметка-кнопки-и-файлы
+ * ref: docs/notes/slack-agents.md §5.1 (chat.postMessage: 4000 знаков, thread_ts корня, личка по id пользователя),
+ *      §5.2 (chat.update, chat.delete, chat.postEphemeral), §6 (кнопки: 75 знаков, value до 2000, 25 в actions),
+ *      §8 (загрузка файла в три шага), §9 (1 сообщение в секунду на канал)
+ * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221f:L1458-L1461 (_format_chunks) — mrkdwn, then
+ *      parts by the limit; hermes posts through slack_sdk, here the Web API calls are our own
+ */
+final class SlackChannel implements Channel, ChatKinds
+{
+    public const NAME = EventParser::NAME;
+    public const PREFIX = EventParser::PREFIX;
+    /** characters of `text` Slack shows whole */
+    public const TEXT_MAX = 4000;
+    /** characters of the `markdown` blocks of one message */
+    public const MARKDOWN_MAX = 12000;
+    /** characters of the text of a section block */
+    private const SECTION_MAX = 3000;
+    /** what Slack takes in one upload (its own limit is 1 GB) */
+    public const UPLOAD_MAX = 1_000_000_000;
+    /** what the adapter downloads by default */
+    public const DOWNLOAD_MAX = 100_000_000;
+    /** a press is answered within this many seconds (Slack's response_url lives 30 minutes; ours is shorter) */
+    private const PRESS_TTL = 600;
+
+    /** @var array<string, float> chat => when the last message went there */
+    private array $lastSend = [];
+    /** @var array<string, string> a person's id => the id of the private chat Slack opened with them */
+    private array $privateChats = [];
+    /** @var array<string, array{string, string, float}> press id => [chat, user, when] */
+    private array $presses = [];
+
+    public function __construct(
+        private readonly SlackApi $api,
+        private readonly LoggerInterface $logger = new NullLogger(),
+        /** seconds between two messages to one chat */
+        private readonly float $sendInterval = 1.0,
+        private readonly int $downloadLimit = self::DOWNLOAD_MAX,
+    ) {
+    }
+
+    public function name(): string
+    {
+        return self::NAME;
+    }
+
+    public function capabilities(): Capabilities
+    {
+        return new Capabilities(
+            canEdit: true,
+            maxMessageLength: self::MARKDOWN_MAX,
+            supportsButtons: true,
+            canDelete: true,
+            formatting: Formatting::SlackMrkdwn,
+            maxButtons: 25,
+            maxButtonsPerRow: 5,
+            maxButtonTextLength: 75,
+            maxButtonDataBytes: Button::MAX_DATA_BYTES,
+            minSendInterval: $this->sendInterval,
+            threads: true,
+            topics: false,
+            uploadLimitBytes: self::UPLOAD_MAX,
+            downloadLimitBytes: $this->downloadLimit,
+        );
+    }
+
+    public function kindOf(string $chatId): ?ChatKind
+    {
+        return \str_starts_with($chatId, self::PREFIX) ? EventParser::kindOf($chatId) : null;
+    }
+
+    /** A press is remembered a while: its answer with a text is a message only the presser sees. */
+    public function remember(IncomingCallback $press): void
+    {
+        $now = \microtime(true);
+        $this->presses = \array_filter($this->presses, static fn(array $p): bool => $p[2] > $now - (float) self::PRESS_TTL);
+        $this->presses[$press->callbackId] = [$press->chatId, $press->userId, $now];
+    }
+
+    public function send(OutgoingMessage $message): SendResult
+    {
+        $refused = Button::overLimit($message->buttons, Button::MAX_DATA_BYTES);
+        if ($refused !== null) {
+            return $refused;
+        }
+        // spec: brief/channels.md#slack-разметка-кнопки-и-файлы — the agent's Markdown goes as a `markdown` block (up to
+        //       12 000 characters) with a mrkdwn `text` for notifications; a refused block is sent again as mrkdwn
+        $markdown = $message->parseMode === ParseMode::Markdown;
+        $source = $markdown ? $message->text : self::render($message->text, $message->parseMode);
+        $parts = self::split($source, $markdown ? self::MARKDOWN_MAX : self::TEXT_MAX);
+        $base = [
+            'channel' => $this->target($message->chatId),
+            'unfurl_links' => !$message->disableLinkPreview,
+            'unfurl_media' => !$message->disableLinkPreview,
+        ];
+        if ($message->threadId !== null && $message->threadId !== '') {
+            $base['thread_ts'] = $message->threadId;
+        }
+        $ids = [];
+        foreach ($parts as $index => $part) {
+            $buttons = $index === \count($parts) - 1 ? $message->buttons : [];
+            if ($markdown) {
+                $sent = $this->post($message->chatId, $base + [
+                    'text' => self::cut(SlackText::toMrkdwn($part), self::TEXT_MAX),
+                    'blocks' => \array_merge([['type' => 'markdown', 'text' => $part === '' ? ' ' : $part]], self::actions($buttons)),
+                ]);
+                if ($sent instanceof SlackException && self::kind($sent) === SendErrorKind::BadFormat) {
+                    $this->logger->notice('Slack refused a markdown block, sending mrkdwn', ['error' => $sent->error]);
+                    $sent = $this->postText($message->chatId, $base, SlackText::toMrkdwn($part), $buttons, $ids);
+                }
+            } else {
+                $sent = $this->postText($message->chatId, $base, $part, $buttons, $ids);
+            }
+            if ($sent instanceof SlackException) {
+                return SendResult::failed(self::kind($sent), $sent->error, $sent->error === 'ratelimited' ? 1 : null, $ids[0] ?? null, \array_slice($ids, 1));
+            }
+            if ($sent !== '') {
+                $ids[] = $sent;
+            }
+        }
+        return SendResult::ok($ids[0] ?? null, \array_slice($ids, 1));
+    }
+
+    /**
+     * mrkdwn text in parts of 4000, the buttons under the last part.
+     *
+     * @param array<string, mixed> $base
+     * @param list<list<Button>> $buttons
+     * @param list<string> $ids the ids of parts sent before; the parts sent here but the last are added
+     * @return string|SlackException the id of the last part
+     */
+    private function postText(string $chatId, array $base, string $text, array $buttons, array &$ids): string|SlackException
+    {
+        $chunks = self::split($text, self::TEXT_MAX);
+        $last = '';
+        foreach ($chunks as $i => $chunk) {
+            if ($last !== '') {
+                $ids[] = $last;
+            }
+            $params = $base + ['text' => $chunk === '' ? ' ' : $chunk];
+            if ($i === \count($chunks) - 1 && $buttons !== []) {
+                $params['blocks'] = self::blocks($chunk, $buttons);
+            }
+            $sent = $this->post($chatId, $params);
+            if ($sent instanceof SlackException) {
+                return $sent;
+            }
+            $last = $sent;
+        }
+        return $last;
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return string|SlackException the ts of the message
+     */
+    private function post(string $chatId, array $params): string|SlackException
+    {
+        $this->pace($chatId);
+        try {
+            $answer = $this->api->call('chat.postMessage', $params);
+        } catch (SlackException $e) {
+            $this->logger->notice('Slack refused a message', ['error' => $e->error]);
+            return $e;
+        }
+        $this->rememberChat($chatId, Json::str($answer, 'channel'));
+        return Json::str($answer, 'ts');
+    }
+
+    /** @return non-empty-list<string> */
+    private static function split(string $text, int $max): array
+    {
+        if ($text === '') {
+            return [''];
+        }
+        $parts = (new TextSplitter($max, static fn(string $s): int => \mb_strlen($s)))->split($text);
+        return $parts === [] ? [''] : $parts;
+    }
+
+    private static function cut(string $text, int $max): string
+    {
+        return \mb_strlen($text) > $max ? \mb_substr($text, 0, $max - 1) . '…' : $text;
+    }
+
+    /** @param list<list<Button>> $buttons */
+    public function edit(string $chatId, string $messageId, string $text, ParseMode $parseMode = ParseMode::Plain, array $buttons = []): SendResult
+    {
+        $refused = Button::overLimit($buttons, Button::MAX_DATA_BYTES);
+        if ($refused !== null) {
+            return $refused;
+        }
+        $base = ['channel' => $this->target($chatId), 'ts' => $messageId];
+        $mrkdwn = self::cut(self::render($text, $parseMode), self::TEXT_MAX);
+        // an empty list of blocks takes the old buttons away
+        $plain = $base + ['text' => $mrkdwn === '' ? ' ' : $mrkdwn, 'blocks' => $buttons === [] ? [] : self::blocks($mrkdwn, $buttons)];
+        $params = $parseMode === ParseMode::Markdown
+            ? $base + ['text' => $mrkdwn === '' ? ' ' : $mrkdwn, 'blocks' => \array_merge([['type' => 'markdown', 'text' => self::cut($text, self::MARKDOWN_MAX) ?: ' ']], self::actions($buttons))]
+            : $plain;
+        try {
+            try {
+                $this->api->call('chat.update', $params);
+            } catch (SlackException $e) {
+                if ($params === $plain || self::kind($e) !== SendErrorKind::BadFormat) {
+                    throw $e;
+                }
+                $this->api->call('chat.update', $plain);
+            }
+        } catch (SlackException $e) {
+            return SendResult::failed(self::kind($e), $e->error);
+        }
+        return SendResult::ok($messageId);
+    }
+
+    public function answerCallback(string $callbackId, ?string $text = null, bool $alert = false): void
+    {
+        $press = $this->presses[$callbackId] ?? null;
+        if ($press === null || $text === null || \trim($text) === '') {
+            return;
+        }
+        try {
+            $this->api->call('chat.postEphemeral', ['channel' => $this->target($press[0]), 'user' => $press[1], 'text' => \mb_substr(self::render($text, ParseMode::Plain), 0, self::TEXT_MAX)]);
+        } catch (SlackException $e) {
+            $this->logger->info('The answer to a press was not shown', ['error' => $e->error]);
+        }
+    }
+
+    public function delete(string $chatId, string $messageId): bool
+    {
+        try {
+            $this->api->call('chat.delete', ['channel' => $this->target($chatId), 'ts' => $messageId]);
+            return true;
+        } catch (SlackException) {
+            return false;
+        }
+    }
+
+    public function leave(string $chatId): bool
+    {
+        try {
+            $this->api->call('conversations.leave', ['channel' => $this->target($chatId)]);
+            return true;
+        } catch (SlackException) {
+            return false;
+        }
+    }
+
+    public function sendFile(string $chatId, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
+    {
+        if (\strlen($content) > self::UPLOAD_MAX) {
+            return SendResult::failed(SendErrorKind::TooLong, 'file over the upload limit');
+        }
+        $name = \basename($fileName) ?: 'file';
+        try {
+            $slot = $this->api->call('files.getUploadURLExternal', ['filename' => $name, 'length' => \strlen($content)], form: true);
+            $url = $slot['upload_url'] ?? null;
+            $id = $slot['file_id'] ?? null;
+            if (!\is_string($url) || !\is_string($id)) {
+                return SendResult::failed(SendErrorKind::Unknown, 'no upload address');
+            }
+            $this->api->upload($url, $content);
+            $complete = ['files' => [['id' => $id, 'title' => $name]], 'channel_id' => $this->target($chatId)];
+            if ($threadId !== null && $threadId !== '') {
+                $complete['thread_ts'] = $threadId;
+            }
+            if ($caption !== null && \trim($caption) !== '') {
+                $complete['initial_comment'] = \mb_substr(self::render($caption, ParseMode::Markdown), 0, self::TEXT_MAX);
+            }
+            $this->pace($chatId);
+            $this->api->call('files.completeUploadExternal', $complete);
+        } catch (SlackException $e) {
+            $this->logger->notice('Slack refused a file', ['error' => $e->error]);
+            return SendResult::failed(self::kind($e), $e->error);
+        }
+        return SendResult::ok($id);
+    }
+
+    public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
+    {
+        return $this->sendFile($chatId, $fileName, $content, $caption, $threadId);
+    }
+
+    public function download(string $fileId, int $maxBytes): ?string
+    {
+        if (!\str_starts_with($fileId, self::PREFIX)) {
+            return null;
+        }
+        return $this->api->download(\substr($fileId, \strlen(self::PREFIX)), \min($maxBytes, $this->downloadLimit));
+    }
+
+    /** A bot in Slack has no typing; the status of an agent session is another interface. */
+    public function typing(string $chatId): void
+    {
+    }
+
+    /** The agent's text in mrkdwn; plain text only escaped. */
+    private static function render(string $text, ParseMode $mode): string
+    {
+        return match ($mode) {
+            ParseMode::Plain => \str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $text),
+            ParseMode::Html => \str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], \html_entity_decode(\strip_tags($text), \ENT_QUOTES | \ENT_HTML5)),
+            default => SlackText::toMrkdwn($text),
+        };
+    }
+
+    /**
+     * The text in sections and a row of buttons per `actions` block.
+     *
+     * @param list<list<Button>> $buttons
+     * @return list<array<string, mixed>>
+     */
+    private static function blocks(string $text, array $buttons): array
+    {
+        $blocks = [];
+        if (\trim($text) !== '') {
+            for ($start = 0, $length = \mb_strlen($text); $start < $length; $start += self::SECTION_MAX) {
+                $blocks[] = ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => \mb_substr($text, $start, self::SECTION_MAX)]];
+            }
+        }
+        return \array_slice(\array_merge($blocks, self::actions($buttons)), 0, 50);
+    }
+
+    /**
+     * A row of buttons per `actions` block.
+     *
+     * @param list<list<Button>> $buttons
+     * @return list<array<string, mixed>>
+     */
+    private static function actions(array $buttons): array
+    {
+        $blocks = [];
+        foreach ($buttons as $r => $row) {
+            $elements = [];
+            foreach (\array_slice($row, 0, 25) as $i => $button) {
+                $elements[] = [
+                    'type' => 'button',
+                    'action_id' => 'b' . $r . '_' . $i,
+                    'text' => ['type' => 'plain_text', 'text' => \mb_substr($button->text, 0, 75) ?: '·', 'emoji' => true],
+                    'value' => $button->data,
+                ];
+            }
+            if ($elements !== []) {
+                $blocks[] = ['type' => 'actions', 'elements' => $elements];
+            }
+        }
+        return \array_slice($blocks, 0, 49);
+    }
+
+    /** The Slack id of a chat; a person's id is the private chat Slack opened with them, once it is known. */
+    private function target(string $chatId): string
+    {
+        $id = \str_starts_with($chatId, self::PREFIX) ? \substr($chatId, \strlen(self::PREFIX)) : $chatId;
+        return $this->privateChats[$id] ?? $id;
+    }
+
+    private function rememberChat(string $chatId, string $opened): void
+    {
+        $id = \str_starts_with($chatId, self::PREFIX) ? \substr($chatId, \strlen(self::PREFIX)) : $chatId;
+        if ($opened !== '' && $opened !== $id && \in_array($id[0] ?? '', ['U', 'W'], true)) {
+            $this->privateChats[$id] = $opened;
+        }
+    }
+
+    /** One message a second per chat: Slack holds back a burst it does not like. */
+    private function pace(string $chatId): void
+    {
+        $now = \microtime(true);
+        $wait = ($this->lastSend[$chatId] ?? 0.0) + $this->sendInterval - $now;
+        if ($wait > 0) {
+            delay($wait);
+        }
+        $this->lastSend[$chatId] = \microtime(true);
+    }
+
+    private static function kind(SlackException $e): SendErrorKind
+    {
+        return match ($e->error) {
+            'channel_not_found', 'user_not_found', 'message_not_found' => SendErrorKind::NotFound,
+            'not_in_channel', 'is_archived', 'restricted_action', 'cant_update_message', 'cant_delete_message', 'messages_tab_disabled', 'not_authed', 'invalid_auth', 'account_inactive', 'missing_scope', 'channel_is_archived' => SendErrorKind::Forbidden,
+            'ratelimited', 'message_limit_exceeded' => SendErrorKind::RateLimited,
+            'msg_too_long', 'msg_blocks_too_long', 'invalid_blocks', 'invalid_blocks_format', 'too_many_attachments', 'no_text' => SendErrorKind::BadFormat,
+            'network', 'internal_error', 'fatal_error', 'service_unavailable', 'request_timeout', 'bad_answer' => SendErrorKind::Transient,
+            'file_upload_size_restricted' => SendErrorKind::TooLong,
+            default => SendErrorKind::Unknown,
+        };
+    }
+}
