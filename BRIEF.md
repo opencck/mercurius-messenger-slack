@@ -30,6 +30,7 @@
 | `EventParser` | Конверт → `IncomingMessage` / `IncomingCallback`; `slack:` в id чатов, файлов и нажатий; `app_mention` и `message` с одним `ts` — одно обновление; свои сообщения отброшены, чужое пространство — тоже |
 | `SlackChannel` | `Channel` и `ChatKinds`: Markdown — блоком `markdown` до 12 000 знаков с запасным mrkdwn, отказ блока — повтор mrkdwn; текст частями по 4000; кнопки — `actions`; раз в секунду на чат; личка по id человека |
 | `SlackText` | Markdown → mrkdwn (код и ссылки не трогаются, `<!channel>` не срабатывает, таблицы — моноширинно); входящий текст — как набран |
+| `SlackWebhook` | HTTP вместо Socket Mode: подпись `v0` (HMAC-SHA256, постоянное время, не старше 5 минут), `url_verification`, ответ сразу и обработка после него, повтор по `event_id` отбрасывается; запрос превращается в тот же конверт, что у Socket Mode |
 | `SlackGateway`, `Json` | Связка; разбор JSON без доверия к форме |
 
 ## Решения

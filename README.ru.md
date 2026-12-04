@@ -58,6 +58,7 @@ $slack->run(
 - **Отправка:** Markdown агента — блоком `markdown` (до 12 000 знаков) с запасным mrkdwn; обычный текст — частями по 4000; одно сообщение в секунду на чат; 429 ждёт `Retry-After`.
 - **Кнопки:** блок `actions` Block Kit, нажатие приходит `IncomingCallback`; ответ с текстом — эфемерное сообщение нажавшему.
 - **Файлы:** отправка в три шага (`files.getUploadURLExternal`, загрузка, `files.completeUploadExternal`); скачивание `url_private` с токеном бота — только с адресов Slack.
+- **HTTP вместо Socket Mode:** `SlackWebhook` проверяет подпись (`X-Slack-Signature`, пять минут), отвечает на `url_verification`, отвечает сразу и передаёт запрос тем же конвертом.
 - **Слэш-команда:** `/mercurius set X` приходит сообщением `/set X`.
 
 ## Проверки

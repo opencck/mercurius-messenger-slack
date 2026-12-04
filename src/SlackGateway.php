@@ -62,16 +62,28 @@ final class SlackGateway
      */
     public function run(Closure $messages, Closure $presses, Cancellation $cancellation, ?Closure $connect = null): void
     {
-        $this->socket = new SlackSocket($this->api, $this->appToken, function (array $envelope) use ($messages, $presses): void {
-            $incoming = $this->parser->parse($envelope);
+        $this->socket = new SlackSocket($this->api, $this->appToken, $this->handler($messages, $presses), $this->logger, $connect);
+        $this->socket->run($cancellation);
+    }
+
+    /**
+     * What an envelope becomes, for Socket Mode and for the webhook alike.
+     *
+     * @param Closure(IncomingMessage): mixed $messages
+     * @param Closure(IncomingCallback): mixed $presses
+     * @return Closure(array<string, mixed>): void
+     */
+    public function handler(Closure $messages, Closure $presses): Closure
+    {
+        return function (array $envelope) use ($messages, $presses): void {
+            $incoming = $this->parser->parse(Json::map($envelope));
             if ($incoming instanceof IncomingCallback) {
                 $this->channel->remember($incoming);
                 $presses($incoming);
             } elseif ($incoming instanceof IncomingMessage) {
                 $messages($incoming);
             }
-        }, $this->logger, $connect);
-        $this->socket->run($cancellation);
+        };
     }
 
     public function connected(): bool

@@ -58,6 +58,7 @@ Ids of the channel carry the prefix `slack:` — chats (`slack:C…`, `slack:D�
 - **Sending:** the agent's Markdown as a `markdown` block (up to 12 000 characters) with a mrkdwn fallback; plain text in parts of 4000; one message a second per chat; 429 waits for `Retry-After`.
 - **Buttons:** Block Kit `actions`, a press comes as `IncomingCallback`; an answer with text is an ephemeral message to the presser.
 - **Files:** upload in three steps (`files.getUploadURLExternal`, upload, `files.completeUploadExternal`); download of `url_private` with the bot token, only from Slack's hosts.
+- **HTTP instead of Socket Mode:** `SlackWebhook` checks the signature (`X-Slack-Signature`, five minutes), answers `url_verification`, answers at once and hands the request on as the same envelope.
 - **Slash command:** `/mercurius set X` arrives as the message `/set X`.
 
 ## Checks
