@@ -37,7 +37,7 @@ final class SlackGateway
         ?SlackChannel $channel = null,
     ) {
         $this->channel = $channel ?? new SlackChannel($api, $logger);
-        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...));
+        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->channel->spokeIn(...));
     }
 
     /**

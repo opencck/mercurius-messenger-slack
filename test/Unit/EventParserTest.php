@@ -64,6 +64,41 @@ final class EventParserTest extends TestCase
         self::assertSame('4.0', $m->replyToMessageId);
     }
 
+    public function testAMessageOfAChannelOpensItsOwnThread(): void
+    {
+        // the answer goes into the thread of the message, and the thread is one conversation from its first message
+        $m = $this->event(['type' => 'message', 'channel_type' => 'channel', 'channel' => 'C1', 'user' => 'U1', 'text' => 'вопрос', 'ts' => '4.0']);
+        $private = $this->event(['type' => 'message', 'channel_type' => 'im', 'channel' => 'D1', 'user' => 'U1', 'text' => 'вопрос', 'ts' => '4.1']);
+
+        self::assertInstanceOf(IncomingMessage::class, $m);
+        self::assertSame('4.0', $m->threadId);
+        self::assertTrue($m->threadIsConversation);
+        self::assertNull($m->replyToMessageId);
+        self::assertInstanceOf(IncomingMessage::class, $private);
+        self::assertNull($private->threadId, 'a private chat answers in place');
+    }
+
+    public function testAThreadOfTheBotOrOneItAnsweredInIsAddressedToIt(): void
+    {
+        /** @var \ArrayObject<int, string> $spoke */
+        $spoke = new \ArrayObject();
+        $parser = new EventParser(null, null, static fn(string $channel, string $thread): bool => \in_array($channel . '/' . $thread, $spoke->getArrayCopy(), true));
+        $parser->identify('UBOT', 'BBOT');
+        $event = static fn(array $e): array => ['type' => 'events_api', 'envelope_id' => 'e', 'payload' => ['event' => $e]];
+
+        $own = $parser->parse($event(['type' => 'message', 'channel' => 'C1', 'user' => 'U1', 'text' => 'ещё', 'ts' => '5.0', 'thread_ts' => '4.0', 'parent_user_id' => 'UBOT']));
+        $other = $parser->parse($event(['type' => 'message', 'channel' => 'C1', 'user' => 'U1', 'text' => 'ещё', 'ts' => '5.1', 'thread_ts' => '4.1', 'parent_user_id' => 'U2']));
+        $spoke->append('C1/4.1');
+        $answered = $parser->parse($event(['type' => 'message', 'channel' => 'C1', 'user' => 'U1', 'text' => 'ещё', 'ts' => '5.2', 'thread_ts' => '4.1', 'parent_user_id' => 'U2']));
+
+        self::assertInstanceOf(IncomingMessage::class, $own);
+        self::assertSame('UBOT', $own->threadStarterId, 'the bot started the thread');
+        self::assertInstanceOf(IncomingMessage::class, $other);
+        self::assertSame('U2', $other->threadStarterId);
+        self::assertInstanceOf(IncomingMessage::class, $answered);
+        self::assertSame('UBOT', $answered->threadStarterId, 'the bot answered in the thread: it is the bot\'s branch too');
+    }
+
     public function testAnEditIsANewUpdate(): void
     {
         $m = $this->event(['type' => 'message', 'subtype' => 'message_changed', 'channel' => 'C1', 'message' => ['user' => 'U1', 'text' => 'стало', 'ts' => '1.2', 'edited' => ['user' => 'U1', 'ts' => '1.9']]]);

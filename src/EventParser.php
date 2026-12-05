@@ -36,8 +36,9 @@ final class EventParser
     /**
      * @param (Closure(string): ?string)|null $names the display name of a user of the workspace; null — unknown
      * @param (Closure(string): ?string)|null $titles the name of a channel; null — unknown
+     * @param (Closure(string, string): bool)|null $spoke whether the bot answered in a thread of a channel
      */
-    public function __construct(private readonly ?Closure $names = null, private readonly ?Closure $titles = null)
+    public function __construct(private readonly ?Closure $names = null, private readonly ?Closure $titles = null, private readonly ?Closure $spoke = null)
     {
     }
 
@@ -132,15 +133,33 @@ final class EventParser
             receivedAt: self::time($ts),
             // a mention arrives as app_mention and as message.channels with one ts: one update
             updateId: $channel . ':' . $ts . ($edit === '' ? '' : ':' . $edit),
-            threadId: $inThread ? $thread : null,
+            // spec: brief/channels.md#slack-каналы-и-треды — in a channel the answer goes into the thread of the message:
+            //      a message of the channel opens its own thread, and the thread is one conversation from the start
+            // ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221fa:L4360-L4370 (_session_thread_ts) —
+            //      a top-level message of a channel is the root of its thread; a private chat answers in place
+            threadId: $inThread ? $thread : ($private ? null : $ts),
             isEdited: $edited,
             attachments: $files,
             fromBot: $botId !== '',
             chatTitle: !$private && $this->titles !== null ? ($this->titles)($channel) : null,
             chatKind: $private ? ChatKind::Private : ChatKind::Group,
-            threadIsConversation: $inThread,
-            threadStarterId: null,
+            threadIsConversation: $inThread || !$private,
+            threadStarterId: $inThread ? $this->starter($channel, $thread, Json::str($message, 'parent_user_id')) : null,
         );
+    }
+
+    /**
+     * Who the thread is of: its author, or the bot when it answered in it — a message there is addressed to the bot.
+     *
+     * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221fa:L4154-L4180
+     *      (_should_wake_on_unmentioned_message) — a thread the bot posted to wakes it without a mention
+     */
+    private function starter(string $channel, string $thread, string $author): ?string
+    {
+        if ($this->botUserId !== '' && $this->spoke !== null && ($this->spoke)($channel, $thread)) {
+            return $this->botUserId;
+        }
+        return $author === '' ? null : $author;
     }
 
     /** @param array<string, mixed> $payload */

@@ -20,6 +20,7 @@ use Mercurius\Messenger\TextSplitter;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
+use function Amp\async;
 use function Amp\delay;
 
 /**
@@ -52,12 +53,18 @@ final class SlackChannel implements Channel, ChatKinds
     private const PRESS_TTL = 600;
     /** private chats kept by the person's id: the oldest is forgotten and opened again when needed */
     private const PRIVATE_CHATS_MAX = 1000;
+    /** threads the bot answered in, kept to wake it there without a mention; the oldest is forgotten */
+    private const THREADS_MAX = 5000;
 
     /** @var array<string, float> chat => when the last message went there */
     private array $lastSend = [];
     /** @var array<string, string> a person's id => the id of the private chat Slack opened with them */
     private array $privateChats = [];
-    /** @var array<string, array{string, string, float}> press id => [chat, user, when] */
+    /** @var array<string, string> chat/message of a press => the press whose answer waits */
+    private array $answers = [];
+    /** @var array<string, true> channel/thread ts => the bot answered there */
+    private array $threads = [];
+    /** @var array<string, array{string, string, float, string}> press id => [chat, user, when, message] */
     private array $presses = [];
 
     public function __construct(
@@ -66,6 +73,8 @@ final class SlackChannel implements Channel, ChatKinds
         /** seconds between two messages to one chat */
         private readonly float $sendInterval = 1.0,
         private readonly int $downloadLimit = self::DOWNLOAD_MAX,
+        /** seconds an answer to a press waits for the pressed message to change: then the answer is not repeated */
+        private readonly float $answerWait = 1.5,
     ) {
     }
 
@@ -104,7 +113,7 @@ final class SlackChannel implements Channel, ChatKinds
     {
         $now = \microtime(true);
         $this->presses = \array_filter($this->presses, static fn(array $p): bool => $p[2] > $now - (float) self::PRESS_TTL);
-        $this->presses[$press->callbackId] = [$press->chatId, $press->userId, $now];
+        $this->presses[$press->callbackId] = [$press->chatId, $press->userId, $now, $press->messageId ?? ''];
     }
 
     public function send(OutgoingMessage $message): SendResult
@@ -125,6 +134,7 @@ final class SlackChannel implements Channel, ChatKinds
         ];
         if ($message->threadId !== null && $message->threadId !== '') {
             $base['thread_ts'] = $message->threadId;
+            $this->spoke($base['channel'], $message->threadId);
         }
         $ids = [];
         foreach ($parts as $index => $part) {
@@ -219,6 +229,7 @@ final class SlackChannel implements Channel, ChatKinds
         if ($refused !== null) {
             return $refused;
         }
+        unset($this->answers[$chatId . '/' . $messageId]);
         $base = ['channel' => $this->target($chatId), 'ts' => $messageId];
         $mrkdwn = self::cut(self::render($text, $parseMode), self::TEXT_MAX);
         // an empty list of blocks takes the old buttons away
@@ -247,6 +258,26 @@ final class SlackChannel implements Channel, ChatKinds
         if ($press === null || $text === null || \trim($text) === '') {
             return;
         }
+        if ($alert || $press[3] === '') {
+            $this->ephemeral($press, $text);
+            return;
+        }
+        // Telegram shows the answer to a press for a moment, Slack keeps it as a message: when the pressed card is
+        // changed to say the same, the answer is not shown twice
+        $key = $press[0] . '/' . $press[3];
+        $this->answers[$key] = $callbackId;
+        async(function () use ($key, $callbackId, $press, $text): void {
+            delay($this->answerWait);
+            if (($this->answers[$key] ?? null) === $callbackId) {
+                unset($this->answers[$key]);
+                $this->ephemeral($press, $text);
+            }
+        });
+    }
+
+    /** @param array{string, string, float, string} $press */
+    private function ephemeral(array $press, string $text): void
+    {
         try {
             $this->api->call('chat.postEphemeral', ['channel' => $this->target($press[0]), 'user' => $press[1], 'text' => \mb_substr(self::render($text, ParseMode::Plain), 0, self::TEXT_MAX)]);
         } catch (SlackException $e) {
@@ -373,6 +404,20 @@ final class SlackChannel implements Channel, ChatKinds
             }
         }
         return \array_slice($blocks, 0, 49);
+    }
+
+    /** Whether the bot answered in a thread of a channel since the start: a message there is addressed to the bot. */
+    public function spokeIn(string $channel, string $thread): bool
+    {
+        return isset($this->threads[$channel . '/' . $thread]);
+    }
+
+    private function spoke(string $channel, string $thread): void
+    {
+        if (\count($this->threads) >= self::THREADS_MAX) {
+            \array_shift($this->threads);
+        }
+        $this->threads[$channel . '/' . $thread] = true;
     }
 
     /**

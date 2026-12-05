@@ -25,7 +25,7 @@ final class SlackChannelTest extends ChannelContract
     {
         parent::setUp();
         $this->server = new FakeSlackServer();
-        $this->slack = new SlackChannel(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0);
+        $this->slack = new SlackChannel(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0, answerWait: 0.05);
     }
 
     protected function channel(): Channel
@@ -100,6 +100,7 @@ final class SlackChannelTest extends ChannelContract
         $this->slack->sendFile('slack:U7', 'a.txt', 'abc');
         $this->slack->remember(new IncomingCallback('slack', 'slack:8.6', 'slack:U7', 'U7', null, '7.0', 'x', 'u2'));
         $this->slack->answerCallback('slack:8.6', 'Готово');
+        \Amp\delay(0.1);
 
         self::assertSame('D7', $this->server->params('files.completeUploadExternal')[0]['channel_id']);
         self::assertSame('D7', $this->server->params('chat.postEphemeral')[0]['channel']);
@@ -112,6 +113,16 @@ final class SlackChannelTest extends ChannelContract
         $this->slack->send(new OutgoingMessage('slack:U8', 'привет'));
 
         self::assertSame('U8', $this->server->params('chat.postMessage')[0]['channel']);
+    }
+
+    public function testTheChannelKnowsTheThreadsItAnsweredIn(): void
+    {
+        self::assertFalse($this->slack->spokeIn('C1', '4.0'));
+
+        $this->slack->send(new OutgoingMessage('slack:C1', 'ответ', threadId: '4.0'));
+
+        self::assertTrue($this->slack->spokeIn('C1', '4.0'));
+        self::assertFalse($this->slack->spokeIn('C1', '4.1'));
     }
 
     public function testAnEditWithoutButtonsTakesThemAway(): void
@@ -158,6 +169,20 @@ final class SlackChannelTest extends ChannelContract
         self::assertSame('FILE-BYTES', $this->slack->download('slack:https://files.slack.com/files-pri/T1-F1/a.png', 100));
         self::assertNull($this->slack->download('slack:https://evil.example/files-pri/a.png', 100), 'the token goes to Slack only');
         self::assertNull($this->slack->download('telegram-file', 100));
+    }
+
+    public function testAnAnswerToAPressIsNotRepeatedWhenThePressedMessageChanges(): void
+    {
+        // Telegram shows the answer for a moment; Slack keeps it as a message: when the card itself says it, once is enough
+        $this->slack->remember(new IncomingCallback('slack', 'slack:8.7', 'slack:C1', 'U1', null, '7.0', 'x', 'u3'));
+        $this->slack->remember(new IncomingCallback('slack', 'slack:8.8', 'slack:C1', 'U1', null, '7.1', 'x', 'u4'));
+
+        $this->slack->answerCallback('slack:8.7', 'Переключено');
+        $this->slack->edit('slack:C1', '7.0', 'Переключено');
+        $this->slack->answerCallback('slack:8.8', 'Это не ваше');
+        \Amp\delay(0.15);
+
+        self::assertSame([['channel' => 'C1', 'user' => 'U1', 'text' => 'Это не ваше']], $this->server->params('chat.postEphemeral'));
     }
 
     public function testAnAnswerToAPressIsSeenByThePresserOnly(): void
