@@ -50,6 +50,8 @@ oauth_config:
 settings:
   event_subscriptions:
     bot_events:
+      # agent_view requires this subscription; the app ignores the event itself
+      - app_home_opened
       - app_mention
       - message.channels
       - message.groups

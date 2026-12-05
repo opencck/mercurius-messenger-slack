@@ -94,6 +94,11 @@ final class EventParserTest extends TestCase
         self::assertNull($this->event(['type' => 'reaction_added', 'user' => 'U1']));
     }
 
+    public function testOpeningTheAppHomeIsNotAMessage(): void
+    {
+        self::assertNull($this->event(['type' => 'app_home_opened', 'user' => 'U1', 'channel' => 'D1', 'tab' => 'messages']));
+    }
+
     public function testAnotherBotIsMarked(): void
     {
         $m = $this->event(['type' => 'message', 'subtype' => 'bot_message', 'channel' => 'C1', 'bot_id' => 'B2', 'text' => 'x', 'ts' => '1.2']);
