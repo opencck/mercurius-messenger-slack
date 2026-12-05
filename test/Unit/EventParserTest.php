@@ -78,6 +78,23 @@ final class EventParserTest extends TestCase
         self::assertNull($private->threadId, 'a private chat answers in place');
     }
 
+    public function testWithoutAnswersInThreadsAChannelIsOneConversation(): void
+    {
+        // the owner's choice (SLACK_REPLY_IN_THREAD=0): the answer goes into the channel, a real thread stays a thread
+        $parser = new EventParser(replyInThread: false);
+        $parser->identify('UBOT', 'BBOT');
+        $event = static fn(array $e): array => ['type' => 'events_api', 'envelope_id' => 'e', 'payload' => ['event' => $e]];
+
+        $top = $parser->parse($event(['type' => 'message', 'channel' => 'C1', 'user' => 'U1', 'text' => 'вопрос', 'ts' => '4.0']));
+        $reply = $parser->parse($event(['type' => 'message', 'channel' => 'C1', 'user' => 'U1', 'text' => 'да', 'ts' => '5.0', 'thread_ts' => '4.0']));
+
+        self::assertInstanceOf(IncomingMessage::class, $top);
+        self::assertNull($top->threadId);
+        self::assertFalse($top->threadIsConversation);
+        self::assertInstanceOf(IncomingMessage::class, $reply);
+        self::assertSame('4.0', $reply->threadId);
+    }
+
     public function testAThreadOfTheBotOrOneItAnsweredInIsAddressedToIt(): void
     {
         /** @var \ArrayObject<int, string> $spoke */

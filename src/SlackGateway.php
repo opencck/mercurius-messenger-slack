@@ -35,9 +35,11 @@ final class SlackGateway
         #[\SensitiveParameter] private readonly string $appToken,
         private readonly LoggerInterface $logger = new NullLogger(),
         ?SlackChannel $channel = null,
+        /** a message of a channel is answered in its own thread; false — in the channel */
+        bool $replyInThread = true,
     ) {
         $this->channel = $channel ?? new SlackChannel($api, $logger);
-        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->channel->spokeIn(...));
+        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->channel->spokeIn(...), $replyInThread);
     }
 
     /**

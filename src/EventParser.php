@@ -37,8 +37,14 @@ final class EventParser
      * @param (Closure(string): ?string)|null $names the display name of a user of the workspace; null — unknown
      * @param (Closure(string): ?string)|null $titles the name of a channel; null — unknown
      * @param (Closure(string, string): bool)|null $spoke whether the bot answered in a thread of a channel
+     * @param bool $replyInThread a message of a channel opens its own thread and is answered there; false — in the channel
      */
-    public function __construct(private readonly ?Closure $names = null, private readonly ?Closure $titles = null, private readonly ?Closure $spoke = null)
+    public function __construct(
+        private readonly ?Closure $names = null,
+        private readonly ?Closure $titles = null,
+        private readonly ?Closure $spoke = null,
+        private readonly bool $replyInThread = true,
+    )
     {
     }
 
@@ -137,13 +143,13 @@ final class EventParser
             //      a message of the channel opens its own thread, and the thread is one conversation from the start
             // ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221fa:L4360-L4370 (_session_thread_ts) —
             //      a top-level message of a channel is the root of its thread; a private chat answers in place
-            threadId: $inThread ? $thread : ($private ? null : $ts),
+            threadId: $inThread ? $thread : ($private || !$this->replyInThread ? null : $ts),
             isEdited: $edited,
             attachments: $files,
             fromBot: $botId !== '',
             chatTitle: !$private && $this->titles !== null ? ($this->titles)($channel) : null,
             chatKind: $private ? ChatKind::Private : ChatKind::Group,
-            threadIsConversation: $inThread || !$private,
+            threadIsConversation: $inThread || (!$private && $this->replyInThread),
             threadStarterId: $inThread ? $this->starter($channel, $thread, Json::str($message, 'parent_user_id')) : null,
         );
     }
