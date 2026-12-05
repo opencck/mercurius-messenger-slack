@@ -50,6 +50,8 @@ final class SlackChannel implements Channel, ChatKinds
     public const DOWNLOAD_MAX = 100_000_000;
     /** a press is answered within this many seconds (Slack's response_url lives 30 minutes; ours is shorter) */
     private const PRESS_TTL = 600;
+    /** private chats kept by the person's id: the oldest is forgotten and opened again when needed */
+    private const PRIVATE_CHATS_MAX = 1000;
 
     /** @var array<string, float> chat => when the last message went there */
     private array $lastSend = [];
@@ -373,17 +375,38 @@ final class SlackChannel implements Channel, ChatKinds
         return \array_slice($blocks, 0, 49);
     }
 
-    /** The Slack id of a chat; a person's id is the private chat Slack opened with them, once it is known. */
+    /**
+     * The Slack id of a chat. A private chat is named by the person (`slack:U…`), as a private chat of Telegram is named
+     * by its person: Slack's own id of it (`D…`) is opened once and kept, since chat.update, files and ephemeral answers
+     * need it. A chat that cannot be opened is tried as it is, and Slack's answer says what is wrong.
+     *
+     * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221fa:L1958-L1988 (_ensure_dm_conversation) —
+     *      conversations.open for a person's id, a bounded cache, the id as it is on failure
+     */
     private function target(string $chatId): string
     {
         $id = \str_starts_with($chatId, self::PREFIX) ? \substr($chatId, \strlen(self::PREFIX)) : $chatId;
-        return $this->privateChats[$id] ?? $id;
+        if (isset($this->privateChats[$id]) || !\in_array($id[0] ?? '', ['U', 'W'], true)) {
+            return $this->privateChats[$id] ?? $id;
+        }
+        try {
+            $opened = Json::str(Json::map($this->api->call('conversations.open', ['users' => $id])['channel'] ?? null), 'id');
+        } catch (SlackException $e) {
+            $this->logger->notice('Slack did not open a private chat', ['error' => $e->error]);
+            return $id;
+        }
+        $this->rememberChat($chatId, $opened);
+        return $opened !== '' ? $opened : $id;
     }
 
     private function rememberChat(string $chatId, string $opened): void
     {
         $id = \str_starts_with($chatId, self::PREFIX) ? \substr($chatId, \strlen(self::PREFIX)) : $chatId;
         if ($opened !== '' && $opened !== $id && \in_array($id[0] ?? '', ['U', 'W'], true)) {
+            if (\count($this->privateChats) >= self::PRIVATE_CHATS_MAX) {
+                // the keys are ids of people (U…, W…), never numbers: shifting keeps them
+                \array_shift($this->privateChats);
+            }
             $this->privateChats[$id] = $opened;
         }
     }

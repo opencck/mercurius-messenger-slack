@@ -118,7 +118,7 @@ final class EventParser
         $author = $user !== '' ? $user : $botId;
         return new IncomingMessage(
             channel: self::NAME,
-            chatId: self::PREFIX . $channel,
+            chatId: self::PREFIX . ($private && $user !== '' ? $user : $channel),
             userId: $author,
             userName: null,
             displayName: $user !== '' && $this->names !== null ? ($this->names)($user) : (Json::str($message, 'username') ?: null),
@@ -158,7 +158,7 @@ final class EventParser
         return new IncomingCallback(
             self::NAME,
             self::PREFIX . $stamp,
-            self::PREFIX . $channel,
+            self::PREFIX . (self::kindOf($channel) === ChatKind::Private ? $userId : $channel),
             $userId,
             Json::str($user, 'name') ?: ($this->names === null ? null : ($this->names)($userId)),
             $messageTs === '' ? null : $messageTs,
@@ -185,7 +185,7 @@ final class EventParser
         $stamp = Json::str($payload, 'trigger_id') ?: (string) \hrtime(true);
         return new IncomingMessage(
             channel: self::NAME,
-            chatId: self::PREFIX . $channel,
+            chatId: self::PREFIX . ($private ? $user : $channel),
             userId: $user,
             userName: Json::str($payload, 'user_name') ?: null,
             displayName: $this->names === null ? null : ($this->names)($user),

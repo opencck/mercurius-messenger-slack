@@ -90,8 +90,28 @@ final class SlackChannelTest extends ChannelContract
 
         $this->slack->edit('slack:U7', $sent->messageId, 'пока');
 
-        self::assertSame('U7', $this->server->params('chat.postMessage')[0]['channel']);
+        self::assertSame('D7', $this->server->params('chat.postMessage')[0]['channel']);
         self::assertSame('D7', $this->server->params('chat.update')[0]['channel'], 'an edit needs the private chat Slack opened');
+        self::assertSame([['users' => 'U7']], $this->server->params('conversations.open'), 'the private chat is opened once');
+    }
+
+    public function testAFileAndAnAnswerToAPressGoToThePrivateChatOfThePerson(): void
+    {
+        $this->slack->sendFile('slack:U7', 'a.txt', 'abc');
+        $this->slack->remember(new IncomingCallback('slack', 'slack:8.6', 'slack:U7', 'U7', null, '7.0', 'x', 'u2'));
+        $this->slack->answerCallback('slack:8.6', 'Готово');
+
+        self::assertSame('D7', $this->server->params('files.completeUploadExternal')[0]['channel_id']);
+        self::assertSame('D7', $this->server->params('chat.postEphemeral')[0]['channel']);
+    }
+
+    public function testAChatThatCannotBeOpenedIsTriedAsItIs(): void
+    {
+        $this->server->refuse('conversations.open', 'missing_scope');
+
+        $this->slack->send(new OutgoingMessage('slack:U8', 'привет'));
+
+        self::assertSame('U8', $this->server->params('chat.postMessage')[0]['channel']);
     }
 
     public function testAnEditWithoutButtonsTakesThemAway(): void

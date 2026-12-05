@@ -32,7 +32,7 @@ final class EventParserTest extends TestCase
         $m = $this->event(['type' => 'message', 'channel_type' => 'im', 'channel' => 'D1', 'user' => 'U1', 'text' => 'a &lt; b', 'ts' => '1700000000.000100']);
 
         self::assertInstanceOf(IncomingMessage::class, $m);
-        self::assertSame(['slack', 'slack:D1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->channel, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId]);
+        self::assertSame(['slack', 'slack:U1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->channel, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId], 'a private chat is named by the person, as in Telegram');
         self::assertTrue($m->isPrivateChat);
         self::assertSame(ChatKind::Private, $m->chatKind);
         self::assertNull($m->threadId);
@@ -117,7 +117,7 @@ final class EventParserTest extends TestCase
         ]]);
 
         self::assertInstanceOf(IncomingCallback::class, $c);
-        self::assertSame(['slack', 'slack:8.5', 'slack:D1', 'U1', '7.0', 'ap:1:y'], [$c->channel, $c->callbackId, $c->chatId, $c->userId, $c->messageId, $c->data]);
+        self::assertSame(['slack', 'slack:8.5', 'slack:U1', 'U1', '7.0', 'ap:1:y'], [$c->channel, $c->callbackId, $c->chatId, $c->userId, $c->messageId, $c->data], 'a press in a private chat is a press in the chat of the person');
     }
 
     public function testASlashCommandIsACommandOfTheAgent(): void
@@ -127,9 +127,11 @@ final class EventParserTest extends TestCase
 
         self::assertInstanceOf(IncomingMessage::class, $m);
         self::assertSame('/link ABCD2345', $m->text);
+        self::assertSame('slack:U1', $m->chatId);
         self::assertTrue($m->isPrivateChat);
         self::assertInstanceOf(IncomingMessage::class, $empty);
         self::assertSame('/start', $empty->text);
+        self::assertSame('slack:C1', $empty->chatId);
         self::assertFalse($empty->isPrivateChat);
     }
 
