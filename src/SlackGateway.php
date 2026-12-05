@@ -82,7 +82,7 @@ final class SlackGateway
         return function (array $envelope) use ($messages, $presses): void {
             $incoming = $this->parser->parse(Json::map($envelope));
             if ($incoming instanceof IncomingCallback) {
-                $this->channel->remember($incoming);
+                $this->channel->remember($incoming, $this->parser->pressThread());
                 $presses($incoming);
             } elseif ($incoming instanceof IncomingMessage) {
                 // a stream in a thread of a channel is for the person who asked there

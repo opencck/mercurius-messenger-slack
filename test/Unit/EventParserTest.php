@@ -183,6 +183,16 @@ final class EventParserTest extends TestCase
         self::assertSame(['slack', 'slack:8.5', 'slack:U1', 'U1', '7.0', 'ap:1:y'], [$c->channel, $c->callbackId, $c->chatId, $c->userId, $c->messageId, $c->data], 'a press in a private chat is a press in the chat of the person');
     }
 
+    public function testAPressInAThreadKnowsItsThread(): void
+    {
+        $this->parser->parse(['type' => 'interactive', 'envelope_id' => 'e9', 'payload' => [
+            'type' => 'block_actions', 'user' => ['id' => 'U1'], 'channel' => ['id' => 'D1'],
+            'container' => ['message_ts' => '7.0', 'thread_ts' => '4.0'], 'actions' => [['value' => 'fb:1:up', 'action_ts' => '8.7']],
+        ]]);
+
+        self::assertSame('4.0', $this->parser->pressThread());
+    }
+
     public function testASlashCommandIsACommandOfTheAgent(): void
     {
         $m = $this->parser->parse(['type' => 'slash_commands', 'envelope_id' => 'e3', 'payload' => ['command' => '/mercurius', 'text' => 'link ABCD2345', 'user_id' => 'U1', 'channel_id' => 'D1', 'trigger_id' => 't1']]);

@@ -249,6 +249,15 @@ final class SlackChannelTest extends ChannelContract
         self::assertSame([['channel' => 'C1', 'user' => 'U1', 'text' => 'Это не ваше']], $this->server->params('chat.postEphemeral'));
     }
 
+    public function testAnAnswerToAPressInAThreadStaysInTheThread(): void
+    {
+        $this->slack->remember(new IncomingCallback('slack', 'slack:8.9', 'slack:U7', 'U7', null, '7.2', 'fb:1:up', 'u5'), '4.0');
+
+        $this->slack->answerCallback('slack:8.9', 'Спасибо', true);
+
+        self::assertSame('4.0', $this->server->params('chat.postEphemeral')[0]['thread_ts'] ?? null);
+    }
+
     public function testAnAnswerToAPressIsSeenByThePresserOnly(): void
     {
         $this->slack->remember(new IncomingCallback('slack', 'slack:8.5', 'slack:C1', 'U1', null, '7.0', 'x', 'u'));

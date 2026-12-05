@@ -32,6 +32,7 @@ final class EventParser
     private string $botUserId = '';
     private string $botId = '';
     private string $team = '';
+    private ?string $pressThread = null;
 
     /**
      * @param (Closure(string): ?string)|null $names the display name of a user of the workspace; null — unknown
@@ -67,6 +68,12 @@ final class EventParser
     public function botUserId(): string
     {
         return $this->botUserId;
+    }
+
+    /** The thread of the message the last press was on; null — not in a thread. */
+    public function pressThread(): ?string
+    {
+        return $this->pressThread;
     }
 
     /** The workspace of the bot; '' — not known yet. */
@@ -229,6 +236,7 @@ final class EventParser
         }
         $container = Json::map($payload['container'] ?? null);
         $messageTs = Json::str($container, 'message_ts');
+        $this->pressThread = Json::str($container, 'thread_ts') ?: null;
         return new IncomingCallback(
             self::NAME,
             self::PREFIX . $stamp,

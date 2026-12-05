@@ -76,7 +76,7 @@ final class SlackChannel implements Channel, ChatKinds, StreamingChannel, Sessio
     private array $answers = [];
     /** @var array<string, true> channel/thread ts => the bot answered there */
     private array $threads = [];
-    /** @var array<string, array{string, string, float, string}> press id => [chat, user, when, message] */
+    /** @var array<string, array{string, string, float, string, string}> press id => [chat, user, when, message, thread] */
     private array $presses = [];
 
     public function __construct(
@@ -121,11 +121,12 @@ final class SlackChannel implements Channel, ChatKinds, StreamingChannel, Sessio
     }
 
     /** A press is remembered a while: its answer with a text is a message only the presser sees. */
-    public function remember(IncomingCallback $press): void
+    /** @param string|null $thread the thread of the pressed message: the answer stays there */
+    public function remember(IncomingCallback $press, ?string $thread = null): void
     {
         $now = \microtime(true);
         $this->presses = \array_filter($this->presses, static fn(array $p): bool => $p[2] > $now - (float) self::PRESS_TTL);
-        $this->presses[$press->callbackId] = [$press->chatId, $press->userId, $now, $press->messageId ?? ''];
+        $this->presses[$press->callbackId] = [$press->chatId, $press->userId, $now, $press->messageId ?? '', $thread ?? ''];
     }
 
     public function send(OutgoingMessage $message): SendResult
@@ -287,11 +288,11 @@ final class SlackChannel implements Channel, ChatKinds, StreamingChannel, Sessio
         });
     }
 
-    /** @param array{string, string, float, string} $press */
+    /** @param array{string, string, float, string, string} $press */
     private function ephemeral(array $press, string $text): void
     {
         try {
-            $this->api->call('chat.postEphemeral', ['channel' => $this->target($press[0]), 'user' => $press[1], 'text' => \mb_substr(self::render($text, ParseMode::Plain), 0, self::TEXT_MAX)]);
+            $this->api->call('chat.postEphemeral', ['channel' => $this->target($press[0]), 'user' => $press[1], 'text' => \mb_substr(self::render($text, ParseMode::Plain), 0, self::TEXT_MAX)] + ($press[4] === '' ? [] : ['thread_ts' => $press[4]]));
         } catch (SlackException $e) {
             $this->logger->info('The answer to a press was not shown', ['error' => $e->error]);
         }
