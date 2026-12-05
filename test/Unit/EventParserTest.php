@@ -17,7 +17,7 @@ final class EventParserTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->parser = new EventParser(static fn(string $user): ?string => $user === 'U1' ? 'Анна' : null);
+        $this->parser = new EventParser(static fn(string $user): ?string => $user === 'U1' ? 'Анна' : null, static fn(string $channel): ?string => $channel === 'C1' ? 'general' : null);
         $this->parser->identify('UBOT', 'BBOT');
     }
 
@@ -36,6 +36,7 @@ final class EventParserTest extends TestCase
         self::assertTrue($m->isPrivateChat);
         self::assertSame(ChatKind::Private, $m->chatKind);
         self::assertNull($m->threadId);
+        self::assertNull($m->chatTitle, 'a private chat has no title to ask for');
         self::assertSame(1700000000, $m->receivedAt->getTimestamp());
     }
 
@@ -50,6 +51,7 @@ final class EventParserTest extends TestCase
         self::assertFalse($mention->isPrivateChat);
         self::assertSame(ChatKind::Group, $mention->chatKind);
         self::assertSame('<@UBOT> привет', $mention->text, 'the mention stays: a group reads who was addressed');
+        self::assertSame('general', $mention->chatTitle, 'a channel is named by its name');
     }
 
     public function testAReplyInAThread(): void

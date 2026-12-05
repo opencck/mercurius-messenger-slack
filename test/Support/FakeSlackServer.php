@@ -79,6 +79,7 @@ final class FakeSlackServer implements DelegateHttpClient
                 'auth.test' => ['ok' => true, 'user_id' => 'UBOT', 'bot_id' => 'BBOT', 'team_id' => 'T1'],
                 'apps.connections.open' => ['ok' => true, 'url' => 'wss://wss-primary.slack.com/link/?ticket=t'],
                 'conversations.open' => ['ok' => true, 'channel' => ['id' => self::opened($params['users'] ?? null)]],
+                'conversations.info' => ['ok' => true, 'channel' => ['id' => $params['channel'] ?? '', 'name' => 'mercurius-test']],
                 'users.info' => ['ok' => true, 'user' => ['id' => $params['user'] ?? '', 'real_name' => 'Анна', 'profile' => ['display_name' => 'anna']]],
                 default => ['ok' => true],
             };

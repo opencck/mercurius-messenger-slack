@@ -33,8 +33,11 @@ final class EventParser
     private string $botId = '';
     private string $team = '';
 
-    /** @param (Closure(string): ?string)|null $names the display name of a user of the workspace; null — unknown */
-    public function __construct(private readonly ?Closure $names = null)
+    /**
+     * @param (Closure(string): ?string)|null $names the display name of a user of the workspace; null — unknown
+     * @param (Closure(string): ?string)|null $titles the name of a channel; null — unknown
+     */
+    public function __construct(private readonly ?Closure $names = null, private readonly ?Closure $titles = null)
     {
     }
 
@@ -133,6 +136,7 @@ final class EventParser
             isEdited: $edited,
             attachments: $files,
             fromBot: $botId !== '',
+            chatTitle: !$private && $this->titles !== null ? ($this->titles)($channel) : null,
             chatKind: $private ? ChatKind::Private : ChatKind::Group,
             threadIsConversation: $inThread,
             threadStarterId: null,

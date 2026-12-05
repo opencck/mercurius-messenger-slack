@@ -27,6 +27,8 @@ final class SlackGateway
     private ?SlackSocket $socket = null;
     /** @var array<string, array{?string, float}> user => [name, when] */
     private array $names = [];
+    /** @var array<string, array{?string, float}> channel => [name, when] */
+    private array $titles = [];
 
     public function __construct(
         private readonly SlackApi $api,
@@ -35,7 +37,7 @@ final class SlackGateway
         ?SlackChannel $channel = null,
     ) {
         $this->channel = $channel ?? new SlackChannel($api, $logger);
-        $this->parser = new EventParser($this->nameOf(...));
+        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...));
     }
 
     /**
@@ -89,6 +91,29 @@ final class SlackGateway
     public function connected(): bool
     {
         return $this->socket?->connected() ?? false;
+    }
+
+    /** The name of a channel (conversations.info, kept an hour): the owner's card names the place; null — unknown. */
+    public function titleOf(string $channel): ?string
+    {
+        $now = \microtime(true);
+        $known = $this->titles[$channel] ?? null;
+        if ($known !== null && $known[1] > $now - (float) self::NAME_TTL) {
+            return $known[0];
+        }
+        $title = null;
+        try {
+            $answer = $this->api->call('conversations.info', ['channel' => $channel], form: true);
+            $title = \trim(Json::str(Json::map($answer['channel'] ?? null), 'name'));
+            $title = $title === '' ? null : $title;
+        } catch (SlackException $e) {
+            $this->logger->info('The name of a Slack channel is unknown', ['error' => $e->error]);
+        }
+        if (\count($this->titles) > 5000) {
+            $this->titles = [];
+        }
+        $this->titles[$channel] = [$title, $now];
+        return $title;
     }
 
     /** The name a person shows in the workspace; null — unknown. */

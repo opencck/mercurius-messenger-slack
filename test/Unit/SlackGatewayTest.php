@@ -18,6 +18,19 @@ use function Amp\delay;
 
 final class SlackGatewayTest extends AsyncTestCase
 {
+    public function testAChannelIsNamedOnceAnHour(): void
+    {
+        $server = new FakeSlackServer();
+        $gateway = new SlackGateway(new SlackApi($server->client(), FakeSlackServer::BOT_TOKEN), 'xapp-test');
+
+        self::assertSame('mercurius-test', $gateway->titleOf('C1'));
+        $gateway->titleOf('C1');
+        self::assertCount(1, $server->params('conversations.info'));
+
+        $server->refuse('conversations.info', 'missing_scope');
+        self::assertNull($gateway->titleOf('C2'), 'an unknown name is no name');
+    }
+
     public function testEnvelopesAreAcknowledgedOnceHandledAndTheSocketReopens(): void
     {
         $server = new FakeSlackServer();
