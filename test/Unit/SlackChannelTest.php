@@ -11,6 +11,8 @@ use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\ParseMode;
 use Mercurius\Messenger\SendErrorKind;
+use Mercurius\Messenger\SessionStatus;
+use Mercurius\Messenger\StepState;
 use Mercurius\Messenger\Slack\SlackApi;
 use Mercurius\Messenger\Slack\SlackChannel;
 use Mercurius\Messenger\Slack\Test\Support\FakeSlackServer;
@@ -113,6 +115,68 @@ final class SlackChannelTest extends ChannelContract
         $this->slack->send(new OutgoingMessage('slack:U8', 'привет'));
 
         self::assertSame('U8', $this->server->params('chat.postMessage')[0]['channel']);
+    }
+
+    public function testASessionShowsItsStatusOnlyInAThread(): void
+    {
+        self::assertFalse($this->slack->setStatus('slack:U7', null, SessionStatus::Working), 'a session is a thread');
+
+        self::assertTrue($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Working));
+        self::assertTrue($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Idle));
+
+        self::assertSame([['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'processing'], ['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'active']], $this->server->params('agents.sessions.setStatus'));
+    }
+
+    public function testAStreamOpensWithItsFirstStepAndEndsWithTheAnswerAndFeedback(): void
+    {
+        $stream = $this->slack->startStream('slack:U7', '4.0', '');
+        self::assertNotNull($stream);
+        self::assertSame([], $this->server->params('chat.startStream'), 'Slack does not open an empty stream');
+
+        self::assertTrue($this->slack->streamStep('slack:U7', $stream, 'c1', 'Ищу в памяти', StepState::Running));
+        self::assertTrue($this->slack->streamStep('slack:U7', $stream, 'c1', 'Ищу в памяти', StepState::Done));
+        self::assertTrue($this->slack->stopStream('slack:U7', $stream, 'Готово **да**', 'fb:7'));
+
+        $start = $this->server->params('chat.startStream')[0];
+        self::assertSame(['D7', '4.0', [['type' => 'task_update', 'id' => 'c1', 'title' => 'Ищу в памяти', 'status' => 'in_progress']]], [$start['channel'], $start['thread_ts'], $start['chunks']]);
+        self::assertSame([['type' => 'task_update', 'id' => 'c1', 'title' => 'Ищу в памяти', 'status' => 'complete']], $this->server->params('chat.appendStream')[0]['chunks']);
+        $stop = $this->server->params('chat.stopStream')[0];
+        self::assertSame([['type' => 'markdown_text', 'text' => 'Готово **да**']], $stop['chunks']);
+        self::assertStringContainsString('"type":"feedback_buttons"', (string) \json_encode($stop['blocks'] ?? null));
+        self::assertStringContainsString('"value":"fb:7:up"', (string) \json_encode($stop['blocks'] ?? null));
+        self::assertStringContainsString('"value":"fb:7:down"', (string) \json_encode($stop['blocks'] ?? null));
+    }
+
+    public function testAStreamInAChannelIsForThePersonWhoAsked(): void
+    {
+        $this->slack->heard('slack:C1', '4.0', 'U1', 'T1');
+        $stream = $this->slack->startStream('slack:C1', '4.0', 'Начало');
+
+        self::assertNotNull($stream);
+        $start = $this->server->params('chat.startStream')[0];
+        self::assertSame(['U1', 'T1', [['type' => 'markdown_text', 'text' => 'Начало']]], [$start['recipient_user_id'], $start['recipient_team_id'], $start['chunks']]);
+        self::assertNull($this->slack->startStream('slack:C2', '5.0', 'Начало'), 'nobody known to stream to in a channel');
+        self::assertNull($this->slack->startStream('slack:U7', null, 'Начало'), 'a stream is a thread');
+    }
+
+    public function testAnAnswerLongerThanAStreamIsLeftToTheCaller(): void
+    {
+        $stream = $this->slack->startStream('slack:U7', '4.0', 'Начало');
+        self::assertNotNull($stream);
+
+        self::assertFalse($this->slack->stopStream('slack:U7', $stream, \str_repeat('a', 12001)), 'the caller sends the answer as messages');
+        $stops = $this->server->params('chat.stopStream');
+        self::assertCount(1, $stops, 'the stream is closed anyway');
+        self::assertArrayNotHasKey('chunks', $stops[0]);
+    }
+
+    public function testARefusedStatusIsNotAskedAgain(): void
+    {
+        $this->server->refuse('agents.sessions.setStatus', 'feature_disabled');
+
+        self::assertFalse($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Working));
+        self::assertFalse($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Idle));
+        self::assertCount(1, $this->server->params('agents.sessions.setStatus'));
     }
 
     public function testTheChannelKnowsTheThreadsItAnsweredIn(): void

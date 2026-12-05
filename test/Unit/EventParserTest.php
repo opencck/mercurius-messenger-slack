@@ -35,7 +35,7 @@ final class EventParserTest extends TestCase
         self::assertSame(['slack', 'slack:U1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->channel, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId], 'a private chat is named by the person, as in Telegram');
         self::assertTrue($m->isPrivateChat);
         self::assertSame(ChatKind::Private, $m->chatKind);
-        self::assertNull($m->threadId);
+        self::assertSame('1700000000.000100', $m->threadId, 'the message opens a session of its own');
         self::assertNull($m->chatTitle, 'a private chat has no title to ask for');
         self::assertSame(1700000000, $m->receivedAt->getTimestamp());
     }
@@ -75,7 +75,8 @@ final class EventParserTest extends TestCase
         self::assertTrue($m->threadIsConversation);
         self::assertNull($m->replyToMessageId);
         self::assertInstanceOf(IncomingMessage::class, $private);
-        self::assertNull($private->threadId, 'a private chat answers in place');
+        self::assertSame('4.1', $private->threadId, 'a private chat opens a thread too: a session of the agent');
+        self::assertTrue($private->isPrivateChat);
     }
 
     public function testWithoutAnswersInThreadsAChannelIsOneConversation(): void
@@ -93,6 +94,14 @@ final class EventParserTest extends TestCase
         self::assertFalse($top->threadIsConversation);
         self::assertInstanceOf(IncomingMessage::class, $reply);
         self::assertSame('4.0', $reply->threadId);
+    }
+
+    public function testTheStopOfASessionIsTheCommandStop(): void
+    {
+        $m = $this->event(['type' => 'agent_session_stopped', 'channel' => 'D1', 'thread_ts' => '4.0', 'user' => 'U1', 'event_ts' => '9.0']);
+
+        self::assertInstanceOf(IncomingMessage::class, $m);
+        self::assertSame(['slack:U1', 'U1', '/stop', '4.0', true], [$m->chatId, $m->userId, $m->text, $m->threadId, $m->isPrivateChat]);
     }
 
     public function testAThreadOfTheBotOrOneItAnsweredInIsAddressedToIt(): void

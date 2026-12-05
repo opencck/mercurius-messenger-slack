@@ -85,6 +85,10 @@ final class SlackGateway
                 $this->channel->remember($incoming);
                 $presses($incoming);
             } elseif ($incoming instanceof IncomingMessage) {
+                // a stream in a thread of a channel is for the person who asked there
+                if (!$incoming->isPrivateChat && $incoming->threadId !== null && !$incoming->fromBot) {
+                    $this->channel->heard($incoming->chatId, $incoming->threadId, $incoming->userId, $this->parser->team());
+                }
                 $messages($incoming);
             }
         };

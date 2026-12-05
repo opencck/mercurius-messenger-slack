@@ -16,6 +16,10 @@ use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\ParseMode;
 use Mercurius\Messenger\SendErrorKind;
 use Mercurius\Messenger\SendResult;
+use Mercurius\Messenger\SessionStatus;
+use Mercurius\Messenger\SessionStatusChannel;
+use Mercurius\Messenger\StepState;
+use Mercurius\Messenger\StreamingChannel;
 use Mercurius\Messenger\TextSplitter;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -35,7 +39,7 @@ use function Amp\delay;
  * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221f:L1458-L1461 (_format_chunks) — mrkdwn, then
  *      parts by the limit; hermes posts through slack_sdk, here the Web API calls are our own
  */
-final class SlackChannel implements Channel, ChatKinds
+final class SlackChannel implements Channel, ChatKinds, StreamingChannel, SessionStatusChannel
 {
     public const NAME = EventParser::NAME;
     public const PREFIX = EventParser::PREFIX;
@@ -53,6 +57,8 @@ final class SlackChannel implements Channel, ChatKinds
     private const PRESS_TTL = 600;
     /** private chats kept by the person's id: the oldest is forgotten and opened again when needed */
     private const PRIVATE_CHATS_MAX = 1000;
+    /** characters of text one stream holds */
+    private const STREAM_MAX = 12000;
     /** threads the bot answered in, kept to wake it there without a mention; the oldest is forgotten */
     private const THREADS_MAX = 5000;
 
@@ -60,6 +66,12 @@ final class SlackChannel implements Channel, ChatKinds
     private array $lastSend = [];
     /** @var array<string, string> a person's id => the id of the private chat Slack opened with them */
     private array $privateChats = [];
+    /** @var array<string, array{string, string}> chat/thread => [user, team] who asked there */
+    private array $askers = [];
+    /** @var array<string, array{chat: string, thread: string, recipient: array{string, string}|null, ts: string|null, length: int}> */
+    private array $streams = [];
+    private int $streamCount = 0;
+    private bool $statusOff = false;
     /** @var array<string, string> chat/message of a press => the press whose answer waits */
     private array $answers = [];
     /** @var array<string, true> channel/thread ts => the bot answered there */
@@ -351,6 +363,165 @@ final class SlackChannel implements Channel, ChatKinds
     /** A bot in Slack has no typing; the status of an agent session is another interface. */
     public function typing(string $chatId): void
     {
+    }
+
+    /**
+     * The person who asked in a thread of a channel: a stream there is for them (Slack wants `recipient_user_id`).
+     */
+    public function heard(string $chatId, string $threadId, string $userId, string $teamId): void
+    {
+        if (\count($this->askers) >= self::THREADS_MAX) {
+            \array_shift($this->askers);
+        }
+        $this->askers[$chatId . '/' . $threadId] = [$userId, $teamId];
+    }
+
+    /**
+     * spec: brief/channels.md#slack-ответ-статус-и-стрим — `processing` while the run goes (Slack shows "Working…" and a
+     * stop button), `active` after; a session is a thread. A workspace that turned it off is not asked again.
+     */
+    public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
+    {
+        if ($threadId === null || $threadId === '' || $this->statusOff) {
+            return false;
+        }
+        try {
+            $this->api->call('agents.sessions.setStatus', ['channel_id' => $this->target($chatId), 'thread_ts' => $threadId, 'status' => $status === SessionStatus::Working ? 'processing' : 'active']);
+            return true;
+        } catch (SlackException $e) {
+            $this->statusOff = \in_array($e->error, ['feature_disabled', 'not_allowed_token_type', 'missing_scope'], true);
+            $this->logger->info('Slack did not set the status of a session', ['error' => $e->error]);
+            return false;
+        }
+    }
+
+    /**
+     * A stream of the run in the thread: opened with its first step or text (Slack does not open an empty one), steps as
+     * `task_update`, text as `markdown_text`, up to 12 000 characters.
+     *
+     * ref: docs/notes/slack-agents.md §5 (chat.startStream, thread_ts, recipient in a channel, one mode of content)
+     */
+    public function startStream(string $chatId, ?string $threadId, string $text): ?string
+    {
+        if ($threadId === null || $threadId === '') {
+            return null;
+        }
+        $recipient = null;
+        if (EventParser::kindOf($chatId) !== ChatKind::Private) {
+            $recipient = $this->askers[$chatId . '/' . $threadId] ?? null;
+            if ($recipient === null) {
+                return null;
+            }
+        }
+        $id = 's' . ++$this->streamCount;
+        if (\count($this->streams) >= 100) {
+            \array_shift($this->streams);
+        }
+        $this->streams[$id] = ['chat' => $chatId, 'thread' => $threadId, 'recipient' => $recipient, 'ts' => null, 'length' => 0];
+        if ($text !== '' && !$this->streamChunks($id, [['type' => 'markdown_text', 'text' => $text]])) {
+            unset($this->streams[$id]);
+            return null;
+        }
+        return $id;
+    }
+
+    public function appendStream(string $chatId, string $streamId, string $delta): bool
+    {
+        return $delta === '' || $this->streamChunks($streamId, [['type' => 'markdown_text', 'text' => $delta]]);
+    }
+
+    public function streamStep(string $chatId, string $streamId, string $stepId, string $title, StepState $state): bool
+    {
+        return $this->streamChunks($streamId, [[
+            'type' => 'task_update',
+            'id' => \mb_substr($stepId, 0, 64),
+            'title' => \mb_substr($title, 0, 256),
+            'status' => match ($state) {
+                StepState::Running => 'in_progress',
+                StepState::Done => 'complete',
+                StepState::Failed => 'error',
+            },
+        ]]);
+    }
+
+    /** False when the final text did not fit the stream: the caller sends it as messages; the stream is closed anyway. */
+    public function stopStream(string $chatId, string $streamId, ?string $finalText = null, ?string $feedback = null): bool
+    {
+        $stream = $this->streams[$streamId] ?? null;
+        if ($stream === null) {
+            return false;
+        }
+        $text = $finalText ?? '';
+        $fits = \mb_strlen($text) + $stream['length'] <= self::STREAM_MAX;
+        $chunks = $text !== '' && $fits ? [['type' => 'markdown_text', 'text' => $text]] : [];
+        if ($stream['ts'] === null) {
+            if ($chunks === []) {
+                unset($this->streams[$streamId]);
+                return $text === '';
+            }
+            if (!$this->streamChunks($streamId, $chunks)) {
+                unset($this->streams[$streamId]);
+                return false;
+            }
+            $chunks = [];
+            $stream = $this->streams[$streamId];
+        }
+        $params = ['channel' => $this->target($stream['chat']), 'ts' => $stream['ts']] + ($chunks === [] ? [] : ['chunks' => $chunks]);
+        if ($feedback !== null && $fits) {
+            $params['blocks'] = [['type' => 'context_actions', 'elements' => [[
+                'type' => 'feedback_buttons',
+                'action_id' => 'feedback',
+                'positive_button' => ['text' => ['type' => 'plain_text', 'text' => '👍'], 'value' => $feedback . ':up'],
+                'negative_button' => ['text' => ['type' => 'plain_text', 'text' => '👎'], 'value' => $feedback . ':down'],
+            ]]]];
+        }
+        unset($this->streams[$streamId]);
+        try {
+            $this->api->call('chat.stopStream', $params);
+        } catch (SlackException $e) {
+            $this->logger->notice('Slack did not close a stream', ['error' => $e->error]);
+            return false;
+        }
+        return $fits;
+    }
+
+    /** @param list<array<string, mixed>> $chunks */
+    private function streamChunks(string $streamId, array $chunks): bool
+    {
+        $stream = $this->streams[$streamId] ?? null;
+        if ($stream === null) {
+            return false;
+        }
+        $length = $stream['length'];
+        foreach ($chunks as $chunk) {
+            $length += \mb_strlen(Json::str($chunk, 'text'));
+        }
+        if ($length > self::STREAM_MAX) {
+            return false;
+        }
+        try {
+            if ($stream['ts'] === null) {
+                $params = ['channel' => $this->target($stream['chat']), 'thread_ts' => $stream['thread'], 'chunks' => $chunks];
+                if ($stream['recipient'] !== null) {
+                    $params['recipient_user_id'] = $stream['recipient'][0];
+                    $params['recipient_team_id'] = $stream['recipient'][1];
+                }
+                $ts = Json::str($this->api->call('chat.startStream', $params), 'ts');
+                if ($ts === '') {
+                    return false;
+                }
+                $this->spoke($this->target($stream['chat']), $stream['thread']);
+                $stream['ts'] = $ts;
+            } else {
+                $this->api->call('chat.appendStream', ['channel' => $this->target($stream['chat']), 'ts' => $stream['ts'], 'chunks' => $chunks]);
+            }
+        } catch (SlackException $e) {
+            $this->logger->notice('Slack refused a stream', ['error' => $e->error]);
+            return false;
+        }
+        $stream['length'] = $length;
+        $this->streams[$streamId] = $stream;
+        return true;
     }
 
     /** The agent's text in mrkdwn; plain text only escaped. */
