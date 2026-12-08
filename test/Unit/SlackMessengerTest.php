@@ -30,7 +30,7 @@ final class SlackMessengerTest extends MessengerContract
         $this->slack = new SlackMessenger(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0, answerWait: 0.05);
     }
 
-    protected function channel(): Messenger
+    protected function messenger(): Messenger
     {
         return $this->slack;
     }

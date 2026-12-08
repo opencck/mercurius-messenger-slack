@@ -116,10 +116,10 @@ final class EventParser
         }
         $edited = $subtype === 'message_changed';
         $message = $edited ? Json::map($event['message'] ?? null) : $event;
-        $channel = Json::str($event, 'channel');
+        $messenger = Json::str($event, 'channel');
         $user = Json::str($message, 'user');
         $botId = Json::str($message, 'bot_id');
-        if ($channel === '' || ($user === '' && $botId === '')) {
+        if ($messenger === '' || ($user === '' && $botId === '')) {
             return null;
         }
         if (($botId !== '' && $botId === $this->botId) || ($user !== '' && $user === $this->botUserId)) {
@@ -131,7 +131,7 @@ final class EventParser
         }
         $thread = Json::str($message, 'thread_ts');
         $inThread = $thread !== '' && $thread !== $ts;
-        $private = self::kindOf($channel) === ChatType::Private || Json::str($event, 'channel_type') === 'im';
+        $private = self::kindOf($messenger) === ChatType::Private || Json::str($event, 'channel_type') === 'im';
         $edit = $edited ? Json::str(Json::map($message['edited'] ?? null), 'ts') : '';
         $files = [];
         foreach (Json::maps($message['files'] ?? null) as $file) {
@@ -143,8 +143,8 @@ final class EventParser
         }
         $author = $user !== '' ? $user : $botId;
         return new IncomingMessage(
-            channel: self::NAME,
-            chatId: self::PREFIX . ($private && $user !== '' ? $user : $channel),
+            messenger: self::NAME,
+            chatId: self::PREFIX . ($private && $user !== '' ? $user : $messenger),
             userId: $author,
             userName: null,
             displayName: $user !== '' && $this->names !== null ? ($this->names)($user) : (Json::str($message, 'username') ?: null),
@@ -154,7 +154,7 @@ final class EventParser
             isPrivateChat: $private,
             receivedAt: self::time($ts),
             // a mention arrives as app_mention and as message.channels with one ts: one update
-            updateId: $channel . ':' . $ts . ($edit === '' ? '' : ':' . $edit),
+            updateId: $messenger . ':' . $ts . ($edit === '' ? '' : ':' . $edit),
             // spec: brief/channels.md#slack-каналы-и-треды — in a channel the answer goes into the thread of the message:
             //      a message of the channel opens its own thread, and the thread is one conversation from the start; the
             //      owner's choice of 2026-12-05: a private chat too — each thread is a session of the agent
@@ -164,10 +164,10 @@ final class EventParser
             isEdited: $edited,
             attachments: $files,
             fromBot: $botId !== '',
-            chatTitle: !$private && $this->titles !== null ? ($this->titles)($channel) : null,
+            chatTitle: !$private && $this->titles !== null ? ($this->titles)($messenger) : null,
             chatKind: $private ? ChatType::Private : ChatType::Group,
             threadIsConversation: $inThread || $this->replyInThread,
-            threadStarterId: $inThread ? $this->starter($channel, $thread, Json::str($message, 'parent_user_id')) : null,
+            threadStarterId: $inThread ? $this->starter($messenger, $thread, Json::str($message, 'parent_user_id')) : null,
         );
     }
 
@@ -177,9 +177,9 @@ final class EventParser
      * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221fa:L4154-L4180
      *      (_should_wake_on_unmentioned_message) — a thread the bot posted to wakes it without a mention
      */
-    private function starter(string $channel, string $thread, string $author): ?string
+    private function starter(string $messenger, string $thread, string $author): ?string
     {
-        if ($this->botUserId !== '' && $this->spoke !== null && ($this->spoke)($channel, $thread)) {
+        if ($this->botUserId !== '' && $this->spoke !== null && ($this->spoke)($messenger, $thread)) {
             return $this->botUserId;
         }
         return $author === '' ? null : $author;
@@ -194,17 +194,17 @@ final class EventParser
      */
     private function stopped(array $event): ?IncomingMessage
     {
-        $channel = Json::str($event, 'channel');
+        $messenger = Json::str($event, 'channel');
         $user = Json::str($event, 'user');
         $thread = Json::str($event, 'thread_ts');
-        if ($channel === '' || $user === '' || $thread === '') {
+        if ($messenger === '' || $user === '' || $thread === '') {
             return null;
         }
-        $private = self::kindOf($channel) === ChatType::Private;
+        $private = self::kindOf($messenger) === ChatType::Private;
         $stamp = Json::str($event, 'event_ts') ?: $thread;
         return new IncomingMessage(
-            channel: self::NAME,
-            chatId: self::PREFIX . ($private ? $user : $channel),
+            messenger: self::NAME,
+            chatId: self::PREFIX . ($private ? $user : $messenger),
             userId: $user,
             userName: null,
             displayName: $this->names === null ? null : ($this->names)($user),
@@ -213,7 +213,7 @@ final class EventParser
             replyToMessageId: null,
             isPrivateChat: $private,
             receivedAt: self::time($stamp),
-            updateId: 'stop:' . $channel . ':' . $stamp,
+            updateId: 'stop:' . $messenger . ':' . $stamp,
             threadId: $thread,
             chatKind: $private ? ChatType::Private : ChatType::Group,
             threadIsConversation: true,
@@ -228,10 +228,10 @@ final class EventParser
         }
         $action = Json::maps($payload['actions'] ?? null)[0] ?? [];
         $user = Json::map($payload['user'] ?? null);
-        $channel = Json::str(Json::map($payload['channel'] ?? null), 'id');
+        $messenger = Json::str(Json::map($payload['channel'] ?? null), 'id');
         $userId = Json::str($user, 'id');
         $stamp = Json::str($action, 'action_ts');
-        if ($channel === '' || $userId === '' || $stamp === '') {
+        if ($messenger === '' || $userId === '' || $stamp === '') {
             return null;
         }
         $container = Json::map($payload['container'] ?? null);
@@ -240,12 +240,12 @@ final class EventParser
         return new IncomingCallback(
             self::NAME,
             self::PREFIX . $stamp,
-            self::PREFIX . (self::kindOf($channel) === ChatType::Private ? $userId : $channel),
+            self::PREFIX . (self::kindOf($messenger) === ChatType::Private ? $userId : $messenger),
             $userId,
             Json::str($user, 'name') ?: ($this->names === null ? null : ($this->names)($userId)),
             $messageTs === '' ? null : $messageTs,
             Json::str($action, 'value'),
-            $channel . ':' . $stamp,
+            $messenger . ':' . $stamp,
         );
     }
 
@@ -256,18 +256,18 @@ final class EventParser
      */
     private function command(array $payload): ?IncomingMessage
     {
-        $channel = Json::str($payload, 'channel_id');
+        $messenger = Json::str($payload, 'channel_id');
         $user = Json::str($payload, 'user_id');
-        if ($channel === '' || $user === '' || $this->foreign(Json::str($payload, 'team_id'))) {
+        if ($messenger === '' || $user === '' || $this->foreign(Json::str($payload, 'team_id'))) {
             return null;
         }
         $words = \trim(SlackText::fromSlack(Json::str($payload, 'text')));
         $text = $words === '' ? '/start' : '/' . \ltrim($words, '/');
-        $private = self::kindOf($channel) === ChatType::Private;
+        $private = self::kindOf($messenger) === ChatType::Private;
         $stamp = Json::str($payload, 'trigger_id') ?: (string) \hrtime(true);
         return new IncomingMessage(
-            channel: self::NAME,
-            chatId: self::PREFIX . ($private ? $user : $channel),
+            messenger: self::NAME,
+            chatId: self::PREFIX . ($private ? $user : $messenger),
             userId: $user,
             userName: Json::str($payload, 'user_name') ?: null,
             displayName: $this->names === null ? null : ($this->names)($user),
@@ -285,9 +285,9 @@ final class EventParser
      * The kind of a chat by its id: `D…` is a private chat with the bot, `C…` and `G…` are channels people share. A
      * user id (`U…`, `W…`) names the private chat with that person.
      */
-    public static function kindOf(string $channel): ChatType
+    public static function kindOf(string $messenger): ChatType
     {
-        $id = \str_starts_with($channel, self::PREFIX) ? \substr($channel, \strlen(self::PREFIX)) : $channel;
+        $id = \str_starts_with($messenger, self::PREFIX) ? \substr($messenger, \strlen(self::PREFIX)) : $messenger;
         return match ($id[0] ?? '') {
             'D', 'U', 'W' => ChatType::Private,
             default => ChatType::Group,

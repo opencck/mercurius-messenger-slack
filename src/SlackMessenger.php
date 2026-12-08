@@ -579,17 +579,17 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
     }
 
     /** Whether the bot answered in a thread of a channel since the start: a message there is addressed to the bot. */
-    public function spokeIn(string $channel, string $thread): bool
+    public function spokeIn(string $messenger, string $thread): bool
     {
-        return isset($this->threads[$channel . '/' . $thread]);
+        return isset($this->threads[$messenger . '/' . $thread]);
     }
 
-    private function spoke(string $channel, string $thread): void
+    private function spoke(string $messenger, string $thread): void
     {
         if (\count($this->threads) >= self::THREADS_MAX) {
             \array_shift($this->threads);
         }
-        $this->threads[$channel . '/' . $thread] = true;
+        $this->threads[$messenger . '/' . $thread] = true;
     }
 
     /**

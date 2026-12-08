@@ -32,7 +32,7 @@ final class EventParserTest extends TestCase
         $m = $this->event(['type' => 'message', 'channel_type' => 'im', 'channel' => 'D1', 'user' => 'U1', 'text' => 'a &lt; b', 'ts' => '1700000000.000100']);
 
         self::assertInstanceOf(IncomingMessage::class, $m);
-        self::assertSame(['slack', 'slack:U1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->channel, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId], 'a private chat is named by the person, as in Telegram');
+        self::assertSame(['slack', 'slack:U1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->messenger, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId], 'a private chat is named by the person, as in Telegram');
         self::assertTrue($m->isPrivateChat);
         self::assertSame(ChatType::Private, $m->chatKind);
         self::assertSame('1700000000.000100', $m->threadId, 'the message opens a session of its own');
@@ -180,7 +180,7 @@ final class EventParserTest extends TestCase
         ]]);
 
         self::assertInstanceOf(IncomingCallback::class, $c);
-        self::assertSame(['slack', 'slack:8.5', 'slack:U1', 'U1', '7.0', 'ap:1:y'], [$c->channel, $c->callbackId, $c->chatId, $c->userId, $c->messageId, $c->data], 'a press in a private chat is a press in the chat of the person');
+        self::assertSame(['slack', 'slack:8.5', 'slack:U1', 'U1', '7.0', 'ap:1:y'], [$c->messenger, $c->callbackId, $c->chatId, $c->userId, $c->messageId, $c->data], 'a press in a private chat is a press in the chat of the person');
     }
 
     public function testAPressInAThreadKnowsItsThread(): void

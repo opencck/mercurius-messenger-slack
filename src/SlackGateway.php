@@ -22,7 +22,7 @@ final class SlackGateway
 {
     private const NAME_TTL = 3600;
 
-    public readonly SlackMessenger $channel;
+    public readonly SlackMessenger $messenger;
     public readonly EventParser $parser;
     private ?SlackSocket $socket = null;
     /** @var array<string, array{?string, float}> user => [name, when] */
@@ -34,12 +34,12 @@ final class SlackGateway
         private readonly SlackApi $api,
         #[\SensitiveParameter] private readonly string $appToken,
         private readonly LoggerInterface $logger = new NullLogger(),
-        ?SlackMessenger $channel = null,
+        ?SlackMessenger $messenger = null,
         /** a message of a channel is answered in its own thread; false — in the channel */
         bool $replyInThread = true,
     ) {
-        $this->channel = $channel ?? new SlackMessenger($api, $logger);
-        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->channel->spokeIn(...), $replyInThread);
+        $this->messenger = $messenger ?? new SlackMessenger($api, $logger);
+        $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->messenger->spokeIn(...), $replyInThread);
     }
 
     /**
@@ -82,12 +82,12 @@ final class SlackGateway
         return function (array $envelope) use ($messages, $presses): void {
             $incoming = $this->parser->parse(Json::map($envelope));
             if ($incoming instanceof IncomingCallback) {
-                $this->channel->remember($incoming, $this->parser->pressThread());
+                $this->messenger->remember($incoming, $this->parser->pressThread());
                 $presses($incoming);
             } elseif ($incoming instanceof IncomingMessage) {
                 // a stream in a thread of a channel is for the person who asked there
                 if (!$incoming->isPrivateChat && $incoming->threadId !== null && !$incoming->fromBot) {
-                    $this->channel->heard($incoming->chatId, $incoming->threadId, $incoming->userId, $this->parser->team());
+                    $this->messenger->heard($incoming->chatId, $incoming->threadId, $incoming->userId, $this->parser->team());
                 }
                 $messages($incoming);
             }
@@ -100,16 +100,16 @@ final class SlackGateway
     }
 
     /** The name of a channel (conversations.info, kept an hour): the owner's card names the place; null — unknown. */
-    public function titleOf(string $channel): ?string
+    public function titleOf(string $messenger): ?string
     {
         $now = \microtime(true);
-        $known = $this->titles[$channel] ?? null;
+        $known = $this->titles[$messenger] ?? null;
         if ($known !== null && $known[1] > $now - (float) self::NAME_TTL) {
             return $known[0];
         }
         $title = null;
         try {
-            $answer = $this->api->call('conversations.info', ['channel' => $channel], form: true);
+            $answer = $this->api->call('conversations.info', ['channel' => $messenger], form: true);
             $title = \trim(Json::str(Json::map($answer['channel'] ?? null), 'name'));
             $title = $title === '' ? null : $title;
         } catch (SlackException $e) {
@@ -118,7 +118,7 @@ final class SlackGateway
         if (\count($this->titles) > 5000) {
             $this->titles = [];
         }
-        $this->titles[$channel] = [$title, $now];
+        $this->titles[$messenger] = [$title, $now];
         return $title;
     }
 
