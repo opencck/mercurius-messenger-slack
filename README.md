@@ -40,16 +40,16 @@ $slack->identify(); // who the bot is: its own messages are not incoming
 $stop = new DeferredCancellation();
 $slack->run(
     static function (IncomingMessage $m) use ($slack): void {
-        $slack->channel->send(new OutgoingMessage($m->chatId, 'You said: ' . $m->text, threadId: $m->threadId));
+        $slack->messenger->send(new OutgoingMessage($m->chatId, 'You said: ' . $m->text, threadId: $m->threadId));
     },
     static function (IncomingCallback $c) use ($slack): void {
-        $slack->channel->answerCallback($c->callbackId, 'Pressed: ' . $c->data);
+        $slack->messenger->answerCallback($c->callbackId, 'Pressed: ' . $c->data);
     },
     $stop->getCancellation(),
 );
 ```
 
-Ids of the channel carry the prefix `slack:` — chats (`slack:C…`, `slack:D…`; `slack:U…` writes to a person's private chat), files and presses — so a `RoutingMessenger` can route several messengers by it.
+Ids of the messenger carry the prefix `slack:` — chats (`slack:C…`, `slack:D…`; `slack:U…` writes to a person's private chat), files and presses — so a `RoutingMessenger` can route several messengers by it.
 
 ## What it does
 

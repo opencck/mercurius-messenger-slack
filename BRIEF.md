@@ -1,6 +1,6 @@
 # BRIEF — mercurius-messenger-slack
 
-Адаптер Slack для общей модели канала `opencck/mercurius-messenger`: `Messenger` для Slack через Socket Mode и Web API,
+Адаптер Slack для общей модели мессенджера `opencck/mercurius-messenger`: `Messenger` для Slack через Socket Mode и Web API,
 разбор конвертов в нормализованные входящие, перевод Markdown моделей в mrkdwn. Пакет — часть Меркурия
 (`opencck/mercurius`), подключается сабмодулем в `packages/messenger-slack/` и не зависит от приложения; пространство
 имён — `Mercurius\Messenger\Slack`. Официального SDK Slack на PHP нет — протокол написан здесь по документации Slack
@@ -15,7 +15,7 @@
 - разбор конвертов (`EventParser`): сообщения, правки, файлы, упоминания, нажатия, слэш-команда;
 - `SlackMessenger`: отправка (блок `markdown` или mrkdwn частями), правка, удаление, кнопки Block Kit, файлы, эфемерный
   ответ на нажатие;
-- `SlackGateway`: кто бот (`auth.test`), имена людей (`users.info`), связка сокета, разбора и канала;
+- `SlackGateway`: кто бот (`auth.test`), имена людей (`users.info`), связка сокета, разбора и мессенджера;
 - манифест приложения (`manifest.yaml`).
 
 В приложении остаётся: токены из окружения, прокси, маршрутизация по префиксу `slack:`, что делать с сообщением

@@ -40,10 +40,10 @@ $slack->identify(); // 机器人是谁：它自己的消息不算作收到的消
 $stop = new DeferredCancellation();
 $slack->run(
     static function (IncomingMessage $m) use ($slack): void {
-        $slack->channel->send(new OutgoingMessage($m->chatId, '你说：' . $m->text, threadId: $m->threadId));
+        $slack->messenger->send(new OutgoingMessage($m->chatId, '你说：' . $m->text, threadId: $m->threadId));
     },
     static function (IncomingCallback $c) use ($slack): void {
-        $slack->channel->answerCallback($c->callbackId, '已按下：' . $c->data);
+        $slack->messenger->answerCallback($c->callbackId, '已按下：' . $c->data);
     },
     $stop->getCancellation(),
 );

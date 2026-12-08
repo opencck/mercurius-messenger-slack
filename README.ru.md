@@ -40,16 +40,16 @@ $slack->identify(); // кто бот: его собственные сообще
 $stop = new DeferredCancellation();
 $slack->run(
     static function (IncomingMessage $m) use ($slack): void {
-        $slack->channel->send(new OutgoingMessage($m->chatId, 'Вы написали: ' . $m->text, threadId: $m->threadId));
+        $slack->messenger->send(new OutgoingMessage($m->chatId, 'Вы написали: ' . $m->text, threadId: $m->threadId));
     },
     static function (IncomingCallback $c) use ($slack): void {
-        $slack->channel->answerCallback($c->callbackId, 'Нажато: ' . $c->data);
+        $slack->messenger->answerCallback($c->callbackId, 'Нажато: ' . $c->data);
     },
     $stop->getCancellation(),
 );
 ```
 
-Все id канала — с префиксом `slack:`: чаты (`slack:C…`, `slack:D…`; `slack:U…` пишет человеку в личку), файлы и нажатия, — по нему `RoutingMessenger` раскладывает несколько мессенджеров.
+Все id мессенджера — с префиксом `slack:`: чаты (`slack:C…`, `slack:D…`; `slack:U…` пишет человеку в личку), файлы и нажатия, — по нему `RoutingMessenger` раскладывает несколько мессенджеров.
 
 ## Что умеет
 
