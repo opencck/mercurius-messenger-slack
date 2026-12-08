@@ -2,7 +2,7 @@
 
 [English](README.md) | **Русский** | [中文](README.cn.md)
 
-Адаптер Slack для [mercurius-messenger](https://github.com/opencck/mercurius-messenger): `Channel` для Slack через Socket Mode и Web API — личные сообщения и каналы, треды, кнопки Block Kit, файлы, слэш-команда.
+Адаптер Slack для [mercurius-messenger](https://github.com/opencck/mercurius-messenger): `Messenger` для Slack через Socket Mode и Web API — личные сообщения и каналы, треды, кнопки Block Kit, файлы, слэш-команда.
 
 Часть [Mercurius](https://github.com/opencck/mercurius) — автономного персонального агента. Пакет не зависит от приложения Меркурия и работает сам по себе.
 
@@ -49,7 +49,7 @@ $slack->run(
 );
 ```
 
-Все id канала — с префиксом `slack:`: чаты (`slack:C…`, `slack:D…`; `slack:U…` пишет человеку в личку), файлы и нажатия, — по нему `RoutingChannel` раскладывает несколько мессенджеров.
+Все id канала — с префиксом `slack:`: чаты (`slack:C…`, `slack:D…`; `slack:U…` пишет человеку в личку), файлы и нажатия, — по нему `RoutingMessenger` раскладывает несколько мессенджеров.
 
 ## Что умеет
 

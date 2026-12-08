@@ -1,6 +1,6 @@
 # BRIEF — mercurius-messenger-slack
 
-Адаптер Slack для общей модели канала `opencck/mercurius-messenger`: `Channel` для Slack через Socket Mode и Web API,
+Адаптер Slack для общей модели канала `opencck/mercurius-messenger`: `Messenger` для Slack через Socket Mode и Web API,
 разбор конвертов в нормализованные входящие, перевод Markdown моделей в mrkdwn. Пакет — часть Меркурия
 (`opencck/mercurius`), подключается сабмодулем в `packages/messenger-slack/` и не зависит от приложения; пространство
 имён — `Mercurius\Messenger\Slack`. Официального SDK Slack на PHP нет — протокол написан здесь по документации Slack
@@ -13,7 +13,7 @@
 - клиент Web API (`SlackApi`): ошибки `ok:false`, 429 с `Retry-After`, загрузка и скачивание файлов;
 - Socket Mode (`SlackSocket`, `SocketLink`): подтверждение конверта до обработки, дедупликация, переподключение;
 - разбор конвертов (`EventParser`): сообщения, правки, файлы, упоминания, нажатия, слэш-команда;
-- `SlackChannel`: отправка (блок `markdown` или mrkdwn частями), правка, удаление, кнопки Block Kit, файлы, эфемерный
+- `SlackMessenger`: отправка (блок `markdown` или mrkdwn частями), правка, удаление, кнопки Block Kit, файлы, эфемерный
   ответ на нажатие;
 - `SlackGateway`: кто бот (`auth.test`), имена людей (`users.info`), связка сокета, разбора и канала;
 - манифест приложения (`manifest.yaml`).
@@ -28,15 +28,15 @@
 | `SlackApi`, `SlackException` | Метод Web API одним POST с токеном бота (или токеном приложения), JSON или форма; `ok:false` → исключение с кодом; 429 → пауза по `Retry-After`, до 3 повторов; токен не попадает в ошибки |
 | `SlackSocket`, `SocketLink`, `AmpSocketLink` | `apps.connections.open` → WebSocket; подтверждение `envelope_id` сразу; повтор отбрасывается; `disconnect` и обрыв → новое соединение, пауза до 30 с; `link_disabled` — ошибка в журнал и ожидание минуты |
 | `EventParser` | Конверт → `IncomingMessage` / `IncomingCallback`; `slack:` в id чатов, файлов и нажатий; `app_mention` и `message` с одним `ts` — одно обновление; свои сообщения отброшены, чужое пространство — тоже |
-| `SlackChannel` | `Channel` и `ChatKinds`: Markdown — блоком `markdown` до 12 000 знаков с запасным mrkdwn, отказ блока — повтор mrkdwn; текст частями по 4000; кнопки — `actions`; раз в секунду на чат; личка по id человека |
+| `SlackMessenger` | `Messenger` и `ChatTypes`: Markdown — блоком `markdown` до 12 000 знаков с запасным mrkdwn, отказ блока — повтор mrkdwn; текст частями по 4000; кнопки — `actions`; раз в секунду на чат; личка по id человека |
 | `SlackText` | Markdown → mrkdwn (код и ссылки не трогаются, `<!channel>` не срабатывает, таблицы — моноширинно); входящий текст — как набран |
 | `SlackWebhook` | HTTP вместо Socket Mode: подпись `v0` (HMAC-SHA256, постоянное время, не старше 5 минут), `url_verification`, ответ сразу и обработка после него, повтор по `event_id` отбрасывается; запрос превращается в тот же конверт, что у Socket Mode |
 | `SlackGateway`, `Json` | Связка; разбор JSON без доверия к форме |
 
 ## Решения
 
-- **Тот же `Channel`, что у других мессенджеров:** пакет проходит `Testing\ChannelContract` пакета `messenger`.
-- **Префикс `slack:` у всех id** — чатов, файлов, нажатий: `RoutingChannel` находит адаптер по нему.
+- **Тот же `Messenger`, что у других мессенджеров:** пакет проходит `Testing\MessengerContract` пакета `messenger`.
+- **Префикс `slack:` у всех id** — чатов, файлов, нажатий: `RoutingMessenger` находит адаптер по нему.
 - **Личка по id человека:** личный чат называется `slack:U…` и во входящих (сообщение, нажатие, слэш-команда), и в
   исходящих — как в Telegram, где номер лички равен номеру человека; на этом стоят подтверждения и кнопки
   приложения. Id лички Slack (`D…`) открывается `conversations.open` один раз (как `_ensure_dm_conversation` у
@@ -49,8 +49,8 @@
   остаётся тредом.
 - **Личка тоже треды** (решение владельца 2026-12-05): сообщение верхнего уровня лички открывает свой тред — сессию
   агента.
-- **Агентский интерфейс:** `SlackChannel` — `SessionStatusChannel` (`agents.sessions.setStatus`: `processing` /
-  `active`, только в треде; `feature_disabled` — больше не спрашивать) и `StreamingChannel` (`chat.startStream` открывается
+- **Агентский интерфейс:** `SlackMessenger` — `SessionStatusMessenger` (`agents.sessions.setStatus`: `processing` /
+  `active`, только в треде; `feature_disabled` — больше не спрашивать) и `AnswerStreamMessenger` (`chat.startStream` открывается
   с первым шагом или текстом, шаги — `task_update`, текст — `markdown_text`, до 12 000 знаков; итог длиннее — `false`,
   и ядро шлёт его сообщениями; кнопки отзыва — `feedback_buttons` в `stopStream`). В канале стрим — для того, кто
   спросил в треде (`heard`). Кнопка «Стоп» сессии (`agent_session_stopped`) — команда `/stop` в этом треде.

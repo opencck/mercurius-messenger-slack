@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Mercurius\Messenger\Slack\Test\Unit;
 
 use Mercurius\Messenger\Button;
-use Mercurius\Messenger\Channel;
-use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\Messenger;
+use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\OutgoingMessage;
 use Mercurius\Messenger\ParseMode;
@@ -14,23 +14,23 @@ use Mercurius\Messenger\SendErrorKind;
 use Mercurius\Messenger\SessionStatus;
 use Mercurius\Messenger\StepState;
 use Mercurius\Messenger\Slack\SlackApi;
-use Mercurius\Messenger\Slack\SlackChannel;
+use Mercurius\Messenger\Slack\SlackMessenger;
 use Mercurius\Messenger\Slack\Test\Support\FakeSlackServer;
-use Mercurius\Messenger\Testing\ChannelContract;
+use Mercurius\Messenger\Testing\MessengerContract;
 
-final class SlackChannelTest extends ChannelContract
+final class SlackMessengerTest extends MessengerContract
 {
     private FakeSlackServer $server;
-    private SlackChannel $slack;
+    private SlackMessenger $slack;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->server = new FakeSlackServer();
-        $this->slack = new SlackChannel(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0, answerWait: 0.05);
+        $this->slack = new SlackMessenger(new SlackApi($this->server->client(), FakeSlackServer::BOT_TOKEN), sendInterval: 0.0, answerWait: 0.05);
     }
 
-    protected function channel(): Channel
+    protected function channel(): Messenger
     {
         return $this->slack;
     }
@@ -270,8 +270,8 @@ final class SlackChannelTest extends ChannelContract
 
     public function testKindOfAChat(): void
     {
-        self::assertSame(ChatKind::Private, $this->slack->kindOf('slack:D1'));
-        self::assertSame(ChatKind::Group, $this->slack->kindOf('slack:C1'));
+        self::assertSame(ChatType::Private, $this->slack->kindOf('slack:D1'));
+        self::assertSame(ChatType::Group, $this->slack->kindOf('slack:C1'));
         self::assertNull($this->slack->kindOf('-100'));
     }
 }

@@ -2,7 +2,7 @@
 
 **English** | [Русский](README.ru.md) | [中文](README.cn.md)
 
-The Slack adapter for [mercurius-messenger](https://github.com/opencck/mercurius-messenger): a `Channel` for Slack over Socket Mode and the Web API — private chats and channels, threads, Block Kit buttons, files, a slash command.
+The Slack adapter for [mercurius-messenger](https://github.com/opencck/mercurius-messenger): a `Messenger` for Slack over Socket Mode and the Web API — private chats and channels, threads, Block Kit buttons, files, a slash command.
 
 Part of [Mercurius](https://github.com/opencck/mercurius) — an autonomous personal agent. The package does not depend on the Mercurius application and can be used on its own.
 
@@ -49,7 +49,7 @@ $slack->run(
 );
 ```
 
-Ids of the channel carry the prefix `slack:` — chats (`slack:C…`, `slack:D…`; `slack:U…` writes to a person's private chat), files and presses — so a `RoutingChannel` can route several messengers by it.
+Ids of the channel carry the prefix `slack:` — chats (`slack:C…`, `slack:D…`; `slack:U…` writes to a person's private chat), files and presses — so a `RoutingMessenger` can route several messengers by it.
 
 ## What it does
 

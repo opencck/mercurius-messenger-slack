@@ -8,7 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use Mercurius\Messenger\Attachment;
 use Mercurius\Messenger\AttachmentKind;
-use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 
@@ -131,7 +131,7 @@ final class EventParser
         }
         $thread = Json::str($message, 'thread_ts');
         $inThread = $thread !== '' && $thread !== $ts;
-        $private = self::kindOf($channel) === ChatKind::Private || Json::str($event, 'channel_type') === 'im';
+        $private = self::kindOf($channel) === ChatType::Private || Json::str($event, 'channel_type') === 'im';
         $edit = $edited ? Json::str(Json::map($message['edited'] ?? null), 'ts') : '';
         $files = [];
         foreach (Json::maps($message['files'] ?? null) as $file) {
@@ -165,7 +165,7 @@ final class EventParser
             attachments: $files,
             fromBot: $botId !== '',
             chatTitle: !$private && $this->titles !== null ? ($this->titles)($channel) : null,
-            chatKind: $private ? ChatKind::Private : ChatKind::Group,
+            chatKind: $private ? ChatType::Private : ChatType::Group,
             threadIsConversation: $inThread || $this->replyInThread,
             threadStarterId: $inThread ? $this->starter($channel, $thread, Json::str($message, 'parent_user_id')) : null,
         );
@@ -200,7 +200,7 @@ final class EventParser
         if ($channel === '' || $user === '' || $thread === '') {
             return null;
         }
-        $private = self::kindOf($channel) === ChatKind::Private;
+        $private = self::kindOf($channel) === ChatType::Private;
         $stamp = Json::str($event, 'event_ts') ?: $thread;
         return new IncomingMessage(
             channel: self::NAME,
@@ -215,7 +215,7 @@ final class EventParser
             receivedAt: self::time($stamp),
             updateId: 'stop:' . $channel . ':' . $stamp,
             threadId: $thread,
-            chatKind: $private ? ChatKind::Private : ChatKind::Group,
+            chatKind: $private ? ChatType::Private : ChatType::Group,
             threadIsConversation: true,
         );
     }
@@ -240,7 +240,7 @@ final class EventParser
         return new IncomingCallback(
             self::NAME,
             self::PREFIX . $stamp,
-            self::PREFIX . (self::kindOf($channel) === ChatKind::Private ? $userId : $channel),
+            self::PREFIX . (self::kindOf($channel) === ChatType::Private ? $userId : $channel),
             $userId,
             Json::str($user, 'name') ?: ($this->names === null ? null : ($this->names)($userId)),
             $messageTs === '' ? null : $messageTs,
@@ -263,7 +263,7 @@ final class EventParser
         }
         $words = \trim(SlackText::fromSlack(Json::str($payload, 'text')));
         $text = $words === '' ? '/start' : '/' . \ltrim($words, '/');
-        $private = self::kindOf($channel) === ChatKind::Private;
+        $private = self::kindOf($channel) === ChatType::Private;
         $stamp = Json::str($payload, 'trigger_id') ?: (string) \hrtime(true);
         return new IncomingMessage(
             channel: self::NAME,
@@ -277,7 +277,7 @@ final class EventParser
             isPrivateChat: $private,
             receivedAt: new DateTimeImmutable(),
             updateId: 'cmd:' . $stamp,
-            chatKind: $private ? ChatKind::Private : ChatKind::Group,
+            chatKind: $private ? ChatType::Private : ChatType::Group,
         );
     }
 
@@ -285,12 +285,12 @@ final class EventParser
      * The kind of a chat by its id: `D…` is a private chat with the bot, `C…` and `G…` are channels people share. A
      * user id (`U…`, `W…`) names the private chat with that person.
      */
-    public static function kindOf(string $channel): ChatKind
+    public static function kindOf(string $channel): ChatType
     {
         $id = \str_starts_with($channel, self::PREFIX) ? \substr($channel, \strlen(self::PREFIX)) : $channel;
         return match ($id[0] ?? '') {
-            'D', 'U', 'W' => ChatKind::Private,
-            default => ChatKind::Group,
+            'D', 'U', 'W' => ChatType::Private,
+            default => ChatType::Group,
         };
     }
 

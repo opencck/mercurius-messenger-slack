@@ -22,7 +22,7 @@ final class SlackGateway
 {
     private const NAME_TTL = 3600;
 
-    public readonly SlackChannel $channel;
+    public readonly SlackMessenger $channel;
     public readonly EventParser $parser;
     private ?SlackSocket $socket = null;
     /** @var array<string, array{?string, float}> user => [name, when] */
@@ -34,11 +34,11 @@ final class SlackGateway
         private readonly SlackApi $api,
         #[\SensitiveParameter] private readonly string $appToken,
         private readonly LoggerInterface $logger = new NullLogger(),
-        ?SlackChannel $channel = null,
+        ?SlackMessenger $channel = null,
         /** a message of a channel is answered in its own thread; false — in the channel */
         bool $replyInThread = true,
     ) {
-        $this->channel = $channel ?? new SlackChannel($api, $logger);
+        $this->channel = $channel ?? new SlackMessenger($api, $logger);
         $this->parser = new EventParser($this->nameOf(...), $this->titleOf(...), $this->channel->spokeIn(...), $replyInThread);
     }
 

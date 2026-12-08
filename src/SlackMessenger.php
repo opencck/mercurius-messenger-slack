@@ -6,9 +6,9 @@ namespace Mercurius\Messenger\Slack;
 
 use Mercurius\Messenger\Button;
 use Mercurius\Messenger\Capabilities;
-use Mercurius\Messenger\Channel;
-use Mercurius\Messenger\ChatKind;
-use Mercurius\Messenger\ChatKinds;
+use Mercurius\Messenger\Messenger;
+use Mercurius\Messenger\ChatType;
+use Mercurius\Messenger\ChatTypes;
 use Mercurius\Messenger\Formatting;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\MediaKind;
@@ -17,9 +17,9 @@ use Mercurius\Messenger\ParseMode;
 use Mercurius\Messenger\SendErrorKind;
 use Mercurius\Messenger\SendResult;
 use Mercurius\Messenger\SessionStatus;
-use Mercurius\Messenger\SessionStatusChannel;
+use Mercurius\Messenger\SessionStatusMessenger;
 use Mercurius\Messenger\StepState;
-use Mercurius\Messenger\StreamingChannel;
+use Mercurius\Messenger\AnswerStreamMessenger;
 use Mercurius\Messenger\TextSplitter;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -39,7 +39,7 @@ use function Amp\delay;
  * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221f:L1458-L1461 (_format_chunks) — mrkdwn, then
  *      parts by the limit; hermes posts through slack_sdk, here the Web API calls are our own
  */
-final class SlackChannel implements Channel, ChatKinds, StreamingChannel, SessionStatusChannel
+final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
 {
     public const NAME = EventParser::NAME;
     public const PREFIX = EventParser::PREFIX;
@@ -115,7 +115,7 @@ final class SlackChannel implements Channel, ChatKinds, StreamingChannel, Sessio
         );
     }
 
-    public function kindOf(string $chatId): ?ChatKind
+    public function kindOf(string $chatId): ?ChatType
     {
         return \str_starts_with($chatId, self::PREFIX) ? EventParser::kindOf($chatId) : null;
     }
@@ -408,7 +408,7 @@ final class SlackChannel implements Channel, ChatKinds, StreamingChannel, Sessio
             return null;
         }
         $recipient = null;
-        if (EventParser::kindOf($chatId) !== ChatKind::Private) {
+        if (EventParser::kindOf($chatId) !== ChatType::Private) {
             $recipient = $this->askers[$chatId . '/' . $threadId] ?? null;
             if ($recipient === null) {
                 return null;

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Mercurius\Messenger\Slack\Test\Unit;
 
 use Mercurius\Messenger\AttachmentKind;
-use Mercurius\Messenger\ChatKind;
+use Mercurius\Messenger\ChatType;
 use Mercurius\Messenger\IncomingCallback;
 use Mercurius\Messenger\IncomingMessage;
 use Mercurius\Messenger\Slack\EventParser;
@@ -34,7 +34,7 @@ final class EventParserTest extends TestCase
         self::assertInstanceOf(IncomingMessage::class, $m);
         self::assertSame(['slack', 'slack:U1', 'U1', 'Анна', 'a < b', '1700000000.000100'], [$m->channel, $m->chatId, $m->userId, $m->displayName, $m->text, $m->messageId], 'a private chat is named by the person, as in Telegram');
         self::assertTrue($m->isPrivateChat);
-        self::assertSame(ChatKind::Private, $m->chatKind);
+        self::assertSame(ChatType::Private, $m->chatKind);
         self::assertSame('1700000000.000100', $m->threadId, 'the message opens a session of its own');
         self::assertNull($m->chatTitle, 'a private chat has no title to ask for');
         self::assertSame(1700000000, $m->receivedAt->getTimestamp());
@@ -49,7 +49,7 @@ final class EventParserTest extends TestCase
         self::assertInstanceOf(IncomingMessage::class, $message);
         self::assertSame($mention->dedupeKey(), $message->dedupeKey());
         self::assertFalse($mention->isPrivateChat);
-        self::assertSame(ChatKind::Group, $mention->chatKind);
+        self::assertSame(ChatType::Group, $mention->chatKind);
         self::assertSame('<@UBOT> привет', $mention->text, 'the mention stays: a group reads who was addressed');
         self::assertSame('general', $mention->chatTitle, 'a channel is named by its name');
     }
@@ -218,9 +218,9 @@ final class EventParserTest extends TestCase
 
     public function testKindOfAChat(): void
     {
-        self::assertSame(ChatKind::Private, EventParser::kindOf('slack:D1'));
-        self::assertSame(ChatKind::Private, EventParser::kindOf('slack:U1'));
-        self::assertSame(ChatKind::Group, EventParser::kindOf('slack:C1'));
-        self::assertSame(ChatKind::Group, EventParser::kindOf('G1'));
+        self::assertSame(ChatType::Private, EventParser::kindOf('slack:D1'));
+        self::assertSame(ChatType::Private, EventParser::kindOf('slack:U1'));
+        self::assertSame(ChatType::Group, EventParser::kindOf('slack:C1'));
+        self::assertSame(ChatType::Group, EventParser::kindOf('G1'));
     }
 }

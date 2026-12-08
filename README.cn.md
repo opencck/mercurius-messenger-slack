@@ -2,7 +2,7 @@
 
 [English](README.md) | [Русский](README.ru.md) | **中文**
 
-[mercurius-messenger](https://github.com/opencck/mercurius-messenger) 的 Slack 适配器：通过 Socket Mode 和 Web API 实现的 Slack `Channel`——私聊与频道、话题串（thread）、Block Kit 按钮、文件、斜杠命令。
+[mercurius-messenger](https://github.com/opencck/mercurius-messenger) 的 Slack 适配器：通过 Socket Mode 和 Web API 实现的 Slack `Messenger`——私聊与频道、话题串（thread）、Block Kit 按钮、文件、斜杠命令。
 
 属于 [Mercurius](https://github.com/opencck/mercurius)——一个自主的个人智能体。本包不依赖 Mercurius 应用，可以单独使用。
 
@@ -49,7 +49,7 @@ $slack->run(
 );
 ```
 
-通道的所有 id 都带前缀 `slack:`：聊天（`slack:C…`、`slack:D…`；`slack:U…` 会写到此人的私聊）、文件和按钮点击——`RoutingChannel` 据此在多个通讯软件之间分发。
+通道的所有 id 都带前缀 `slack:`：聊天（`slack:C…`、`slack:D…`；`slack:U…` 会写到此人的私聊）、文件和按钮点击——`RoutingMessenger` 据此在多个通讯软件之间分发。
 
 ## 功能
 
