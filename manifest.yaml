@@ -2,7 +2,7 @@
 # After the app is installed to the workspace:
 #   - Bot token (OAuth & Permissions → Bot User OAuth Token, xoxb-…)  → SLACK_BOT_TOKEN
 #   - App-level token (Basic Information → App-Level Tokens, scope connections:write, xapp-…) → SLACK_APP_TOKEN
-#   - Your member id (profile → … → Copy member ID, U…) → SLACK_ADMIN_ID
+#   - Your member id (profile → … → Copy member ID, U…) → SLACK_AGENT_OWNER_ID
 # New scopes take effect only after the app is reinstalled.
 _metadata:
   major_version: 1
