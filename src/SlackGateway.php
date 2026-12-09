@@ -16,7 +16,7 @@ use Psr\Log\NullLogger;
  * channel. A message goes to `$messages`, a press — to the channel's memory (an answer with text is shown to the
  * presser) and to `$presses`.
  *
- * spec: brief/channels.md#slack
+ * spec: brief/channels.md#slack-подключение
  */
 final class SlackGateway
 {

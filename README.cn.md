@@ -49,7 +49,7 @@ $slack->run(
 );
 ```
 
-通道的所有 id 都带前缀 `slack:`：聊天（`slack:C…`、`slack:D…`；`slack:U…` 会写到此人的私聊）、文件和按钮点击——`RoutingMessenger` 据此在多个通讯软件之间分发。
+消息平台的所有 id 都带前缀 `slack:`：聊天（`slack:C…`、`slack:D…`；`slack:U…` 会写到此人的私聊）、文件和按钮点击——`RoutingMessenger` 据此在多个消息平台之间分发。
 
 ## 功能
 
