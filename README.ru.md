@@ -4,7 +4,7 @@
 
 Адаптер Slack для [mercurius-messenger](https://github.com/opencck/mercurius-messenger): `Messenger` для Slack через Socket Mode и Web API — личные сообщения и каналы, треды, кнопки Block Kit, файлы, слэш-команда.
 
-Часть [Mercurius](https://github.com/opencck/mercurius) — автономного персонального агента. Пакет не зависит от приложения Меркурия и работает сам по себе.
+Часть [Mercurius](https://github.com/opencck/mercurius) — автономного персонального агента. Компонент не зависит от приложения Меркурия и работает сам по себе.
 
 **Состояние:** ранняя разработка.
 
