@@ -22,6 +22,9 @@ use function Amp\delay;
  * once a minute.
  *
  * ref: docs/notes/slack-agents.md §2.1 (Socket Mode: hello, disconnect, refresh, подтверждение по envelope_id)
+ * ref: references/python-slack-sdk/slack_sdk/socket_mode/async_client.py@401d15c:L43-L58 (issue_new_wss_url), L148-L150
+ *      (disconnect) — the address by apps.connections.open; any disconnect, a warning too, means a new connection;
+ *      отступление: SDK ждёт Retry-After только на ratelimited, здесь любая ошибка — пауза, растущая до 30 с
  * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221f:L1301-L1340 (_restart_socket_mode,
  *      _socket_watchdog_loop) — a dead socket is reopened by a watchdog; here the loop that reads the socket reopens it
  */

@@ -318,6 +318,10 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
         }
     }
 
+    /**
+     * ref: references/python-slack-sdk/slack_sdk/web/async_client.py@401d15c:L4982-L5134 (files_upload_v2) — three steps:
+     *      files.getUploadURLExternal, the bytes to its address, files.completeUploadExternal with the channel and topic
+     */
     public function sendFile(string $chatId, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
     {
         if (\strlen($content) > self::UPLOAD_MAX) {
@@ -380,6 +384,9 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
     /**
      * spec: brief/channels.md#slack-ответ-статус-и-стрим — `processing` while the run goes (Slack shows "Working…" and a
      * stop button), `active` after; a session is a thread. A workspace that turned it off is not asked again.
+     * ref: references/bolt-python-support-agent/claude-agent-sdk/listeners/events/message.py@113837e:L79-L81, L108-L122 —
+     *      `processing` before the answer, `active` after it and after a failure; отступление: отказ рабочего
+     *      пространства запоминается, и статус больше не ставится
      */
     public function setStatus(string $chatId, ?string $threadId, SessionStatus $status): bool
     {

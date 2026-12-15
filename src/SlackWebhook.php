@@ -19,6 +19,8 @@ use function Amp\async;
  *
  * spec: brief/channels.md#slack-подключение
  * ref: docs/notes/slack-agents.md §2.2 (HTTP Events API: подтверждение за 3 с, повторы, url_verification, подпись)
+ * ref: references/python-slack-sdk/slack_sdk/signature/__init__.py@401d15c:L59-L95 (SignatureVerifier.is_valid,
+ *      generate_signature) — `v0:<timestamp>:<body>` by HMAC-SHA256, five minutes, a constant-time compare
  */
 final class SlackWebhook
 {
