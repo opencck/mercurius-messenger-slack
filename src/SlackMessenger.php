@@ -39,7 +39,7 @@ use function Amp\delay;
  * ref: references/hermes-agent/plugins/platforms/slack/adapter.py@e96221f:L1458-L1461 (_format_chunks) — mrkdwn, then
  *      parts by the limit; hermes posts through slack_sdk, here the Web API calls are our own
  */
-final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenger, SessionStatusMessenger
+final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenger, \Mercurius\Messenger\StepDetailMessenger, SessionStatusMessenger
 {
     public const NAME = EventParser::NAME;
     public const PREFIX = EventParser::PREFIX;
@@ -444,12 +444,33 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
             'type' => 'task_update',
             'id' => \mb_substr($stepId, 0, 64),
             'title' => \mb_substr($title, 0, 256),
-            'status' => match ($state) {
-                StepState::Running => 'in_progress',
-                StepState::Done => 'complete',
-                StepState::Failed => 'error',
-            },
+            'status' => self::taskStatus($state),
         ]]);
+    }
+
+    /**
+     * A step with what it is: the title names the tool and what it works on, the details say how it ended. In a channel
+     * the caller has already taken the target and the reason out.
+     */
+    public function streamStepInfo(string $chatId, string $streamId, string $stepId, string $title, StepState $state, \Mercurius\Messenger\StepInfo $info): bool
+    {
+        $details = \implode(' · ', \array_filter([$info->note, $state === StepState::Failed ? $info->reason : ''], static fn (string $s): bool => $s !== ''));
+
+        return $this->streamChunks($streamId, [[
+            'type' => 'task_update',
+            'id' => \mb_substr($stepId, 0, 64),
+            'title' => \mb_substr($info->target === '' ? $info->tool : $info->tool . '(' . $info->target . ')', 0, 256),
+            'status' => self::taskStatus($state),
+        ] + ($details === '' ? [] : ['details' => \mb_substr($details, 0, 256)])]);
+    }
+
+    private static function taskStatus(StepState $state): string
+    {
+        return match ($state) {
+            StepState::Running => 'in_progress',
+            StepState::Done => 'complete',
+            StepState::Failed => 'error',
+        };
     }
 
     /** False when the final text did not fit the stream: the caller sends it as messages; the stream is closed anyway. */

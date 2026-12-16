@@ -147,6 +147,26 @@ final class SlackMessengerTest extends MessengerContract
         self::assertStringContainsString('"value":"fb:7:down"', (string) \json_encode($stop['blocks'] ?? null));
     }
 
+    public function testAStepNamesItsToolAndTellsHowItEnded(): void
+    {
+        $stream = $this->slack->startStream('slack:U7', '4.0', '');
+        self::assertNotNull($stream);
+        $info = new \Mercurius\Messenger\StepInfo('write_file', 'edit', 'src/a.ts', '+2 −1', 'No room');
+
+        self::assertTrue($this->slack->streamStepInfo('slack:U7', $stream, 'c1', 'Running…', StepState::Running, new \Mercurius\Messenger\StepInfo('write_file', 'edit', 'src/a.ts')));
+        self::assertTrue($this->slack->streamStepInfo('slack:U7', $stream, 'c1', 'Running…', StepState::Done, $info));
+        self::assertTrue($this->slack->streamStepInfo('slack:U7', $stream, 'c2', 'Running…', StepState::Failed, $info));
+        self::assertTrue($this->slack->streamStepInfo('slack:U7', $stream, 'c3', 'Running…', StepState::Done, $info->forEveryone()));
+        $this->slack->stopStream('slack:U7', $stream, 'Готово');
+
+        $title = ['type' => 'task_update', 'id' => 'c1', 'title' => 'write_file(src/a.ts)'];
+        self::assertSame([$title + ['status' => 'in_progress']], $this->server->params('chat.startStream')[0]['chunks']);
+        $more = \array_map(static fn (array $p): mixed => $p['chunks'], $this->server->params('chat.appendStream'));
+        self::assertSame([$title + ['status' => 'complete', 'details' => '+2 −1']], $more[0]);
+        self::assertSame([['type' => 'task_update', 'id' => 'c2', 'title' => 'write_file(src/a.ts)', 'status' => 'error', 'details' => '+2 −1 · No room']], $more[1]);
+        self::assertSame([['type' => 'task_update', 'id' => 'c3', 'title' => 'write_file', 'status' => 'complete', 'details' => '+2 −1']], $more[2], 'a channel others read');
+    }
+
     public function testAStreamInAChannelIsForThePersonWhoAsked(): void
     {
         $this->slack->heard('slack:C1', '4.0', 'U1', 'T1');
