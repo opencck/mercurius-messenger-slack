@@ -322,10 +322,14 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
      * ref: references/python-slack-sdk/slack_sdk/web/async_client.py@401d15c:L4982-L5134 (files_upload_v2) — three steps:
      *      files.getUploadURLExternal, the bytes to its address, files.completeUploadExternal with the channel and topic
      */
-    public function sendFile(string $chatId, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
+    public function sendFile(string $chatId, string $fileName, string $content, ?string $caption = null, ?string $threadId = null, ParseMode $captionMode = ParseMode::Plain): SendResult
     {
         if (\strlen($content) > self::UPLOAD_MAX) {
             return SendResult::failed(SendErrorKind::TooLong, 'file over the upload limit');
+        }
+        $comment = $caption === null || \trim($caption) === '' ? null : self::render($caption, $captionMode);
+        if ($comment !== null && \mb_strlen($comment) > self::TEXT_MAX) {
+            return SendResult::failed(SendErrorKind::TooLong, \sprintf('the caption has %d characters, the limit is %d', \mb_strlen($comment), self::TEXT_MAX));
         }
         $name = \basename($fileName) ?: 'file';
         try {
@@ -340,8 +344,8 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
             if ($threadId !== null && $threadId !== '') {
                 $complete['thread_ts'] = $threadId;
             }
-            if ($caption !== null && \trim($caption) !== '') {
-                $complete['initial_comment'] = \mb_substr(self::render($caption, ParseMode::Markdown), 0, self::TEXT_MAX);
+            if ($comment !== null) {
+                $complete['initial_comment'] = $comment;
             }
             $this->pace($chatId);
             $this->api->call('files.completeUploadExternal', $complete);
@@ -352,9 +356,9 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
         return SendResult::ok($id);
     }
 
-    public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null): SendResult
+    public function sendMedia(string $chatId, MediaKind $kind, string $fileName, string $content, ?string $caption = null, ?string $threadId = null, ParseMode $captionMode = ParseMode::Plain): SendResult
     {
-        return $this->sendFile($chatId, $fileName, $content, $caption, $threadId);
+        return $this->sendFile($chatId, $fileName, $content, $caption, $threadId, $captionMode);
     }
 
     public function download(string $fileId, int $maxBytes): ?string

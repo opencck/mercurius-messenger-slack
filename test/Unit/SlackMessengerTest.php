@@ -248,6 +248,24 @@ final class SlackMessengerTest extends MessengerContract
         self::assertSame(['C1', '5.0', 'вот'], [$complete['channel_id'], $complete['thread_ts'], $complete['initial_comment']]);
     }
 
+    public function testACaptionTakesTheMarkupOfItsMode(): void
+    {
+        $this->slack->sendFile('slack:C1', 'a.md', 'abc', '**вот** <!channel>', null, ParseMode::Markdown);
+        $this->slack->sendMedia('slack:C1', \Mercurius\Messenger\MediaKind::Photo, 'a.png', 'abc', '**вот** <!channel>');
+
+        $done = $this->server->params('files.completeUploadExternal');
+        self::assertSame('*вот* &lt;!channel&gt;', $done[0]['initial_comment']);
+        self::assertSame('**вот** &lt;!channel&gt;', $done[1]['initial_comment'], 'a plain caption stays as written');
+    }
+
+    public function testACaptionOverTheLimitIsRefusedBeforeTheUpload(): void
+    {
+        $result = $this->slack->sendFile('slack:C1', 'a.md', 'abc', \str_repeat('я', 50_000), null, ParseMode::Markdown);
+
+        self::assertSame(SendErrorKind::TooLong, $result->errorKind);
+        self::assertSame([], $this->server->calls);
+    }
+
     public function testDownloadAsksOnlySlack(): void
     {
         self::assertSame('FILE-BYTES', $this->slack->download('slack:https://files.slack.com/files-pri/T1-F1/a.png', 100));
