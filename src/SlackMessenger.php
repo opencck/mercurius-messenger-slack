@@ -398,7 +398,7 @@ final class SlackMessenger implements Messenger, ChatTypes, AnswerStreamMessenge
             return false;
         }
         try {
-            $this->api->call('agents.sessions.setStatus', ['channel_id' => $this->target($chatId), 'thread_ts' => $threadId, 'status' => $status === SessionStatus::Working ? 'processing' : 'active']);
+            $this->api->call('agents.sessions.setStatus', ['channel_id' => $this->target($chatId), 'thread_ts' => $threadId, 'status' => $status === SessionStatus::Idle ? 'active' : 'processing']);
             return true;
         } catch (SlackException $e) {
             $this->statusOff = \in_array($e->error, ['feature_disabled', 'not_allowed_token_type', 'missing_scope'], true);

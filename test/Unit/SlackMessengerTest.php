@@ -122,9 +122,10 @@ final class SlackMessengerTest extends MessengerContract
         self::assertFalse($this->slack->setStatus('slack:U7', null, SessionStatus::Working), 'a session is a thread');
 
         self::assertTrue($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Working));
+        self::assertTrue($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Waiting), 'the turn goes on while a card waits');
         self::assertTrue($this->slack->setStatus('slack:U7', '4.0', SessionStatus::Idle));
 
-        self::assertSame([['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'processing'], ['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'active']], $this->server->params('agents.sessions.setStatus'));
+        self::assertSame([['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'processing'], ['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'processing'], ['channel_id' => 'D7', 'thread_ts' => '4.0', 'status' => 'active']], $this->server->params('agents.sessions.setStatus'));
     }
 
     public function testAStreamOpensWithItsFirstStepAndEndsWithTheAnswerAndFeedback(): void
